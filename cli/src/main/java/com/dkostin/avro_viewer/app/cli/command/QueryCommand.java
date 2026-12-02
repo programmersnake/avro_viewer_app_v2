@@ -20,11 +20,7 @@ import com.dkostin.avro_viewer.app.util.FieldProjector;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
 import org.apache.avro.Schema;
 
-import java.io.BufferedWriter;
-import java.io.IOException;
-import java.io.OutputStreamWriter;
-import java.io.PrintStream;
-import java.io.Writer;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

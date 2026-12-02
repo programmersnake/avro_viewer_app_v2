@@ -318,12 +318,18 @@ public class ExportPreviewDialog {
     }
 
     public void show(Scene ownerScene, ExportSnapshot snapshot) {
+        Objects.requireNonNull(ownerScene, "ownerScene cannot be null");
         this.currentSnapshot = Objects.requireNonNull(snapshot, "snapshot cannot be null");
 
-        if (stage == null) {
-            initStage(ownerScene);
+        Stage activeStage = stage;
+        if (activeStage == null) {
+            activeStage = initStage(ownerScene);
+            stage = activeStage;
         }
-        stage.getScene().getStylesheets().setAll(ownerScene.getStylesheets());
+        Scene dialogScene = activeStage.getScene();
+        if (dialogScene != null) {
+            dialogScene.getStylesheets().setAll(ownerScene.getStylesheets());
+        }
 
         cancelRunningTasks();
 
@@ -348,8 +354,8 @@ public class ExportPreviewDialog {
         updateScopeLabels();
         applyPreview();
 
-        stage.show();
-        stage.toFront();
+        activeStage.show();
+        activeStage.toFront();
     }
 
     /**
@@ -508,13 +514,13 @@ public class ExportPreviewDialog {
         return DELIMITERS.getOrDefault(delimiterCombo.getValue(), ',');
     }
 
-    private void initStage(Scene ownerScene) {
-        stage = new Stage();
-        stage.setTitle("Export to CSV");
-        stage.initOwner(ownerScene.getWindow());
-        stage.initModality(Modality.APPLICATION_MODAL);
-        stage.setMinWidth(860);
-        stage.setMinHeight(580);
+    private Stage initStage(Scene ownerScene) {
+        Stage newStage = new Stage();
+        newStage.setTitle("Export to CSV");
+        newStage.initOwner(ownerScene.getWindow());
+        newStage.initModality(Modality.APPLICATION_MODAL);
+        newStage.setMinWidth(860);
+        newStage.setMinHeight(580);
 
         BorderPane root = new BorderPane();
         root.getStyleClass().add("surface");
@@ -530,9 +536,10 @@ public class ExportPreviewDialog {
                 handleCancel();
             }
         });
-        stage.setScene(scene);
+        newStage.setScene(scene);
 
-        stage.setOnHidden(_ -> cancelRunningTasks());
+        newStage.setOnHidden(_ -> cancelRunningTasks());
+        return newStage;
     }
 
     private VBox createSidebar() {

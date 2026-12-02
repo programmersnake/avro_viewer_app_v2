@@ -33,4 +33,32 @@ public record BlockIndex(long totalRecords, long[] blockOffsets, long[] firstRec
         }
         return -idx - 2;
     }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (!(obj instanceof BlockIndex other)) {
+            return false;
+        }
+        return totalRecords == other.totalRecords
+                && Arrays.equals(blockOffsets, other.blockOffsets)
+                && Arrays.equals(firstRecordIndex, other.firstRecordIndex);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = Long.hashCode(totalRecords);
+        result = 31 * result + Arrays.hashCode(blockOffsets);
+        result = 31 * result + Arrays.hashCode(firstRecordIndex);
+        return result;
+    }
+
+    @Override
+    public String toString() {
+        return "BlockIndex[totalRecords=" + totalRecords
+                + ", blockOffsets=" + Arrays.toString(blockOffsets)
+                + ", firstRecordIndex=" + Arrays.toString(firstRecordIndex) + ']';
+    }
 }

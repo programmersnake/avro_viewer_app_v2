@@ -3,7 +3,6 @@ package com.dkostin.avro_viewer.app.ui.component;
 import com.dkostin.avro_viewer.app.config.FilterPathValidator;
 import com.dkostin.avro_viewer.app.domain.model.filter.FilterOption;
 import com.dkostin.avro_viewer.app.util.schema.FieldSuggestionMatcher;
-import javafx.application.Platform;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Pos;
@@ -12,6 +11,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.util.StringConverter;
+import lombok.Getter;
 import org.apache.avro.Schema;
 
 import java.util.Objects;
@@ -24,6 +24,7 @@ import java.util.function.Supplier;
  */
 public class FieldPathPicker {
 
+    @Getter
     private final ComboBox<FilterOption> comboBox;
     private final FilteredList<FilterOption> filteredList;
     private final ObservableList<FilterOption> masterList;
@@ -44,10 +45,6 @@ public class FieldPathPicker {
         setupConverter();
         setupCellFactory();
         setupEditorListeners();
-    }
-
-    public ComboBox<FilterOption> getComboBox() {
-        return comboBox;
     }
 
     public FilterOption getValue() {

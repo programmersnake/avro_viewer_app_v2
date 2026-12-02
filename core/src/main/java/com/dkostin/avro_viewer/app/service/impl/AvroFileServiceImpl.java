@@ -1,11 +1,7 @@
 package com.dkostin.avro_viewer.app.service.impl;
 
 import com.dkostin.avro_viewer.app.config.FilterPredicateFactory;
-import com.dkostin.avro_viewer.app.domain.model.Page;
-import com.dkostin.avro_viewer.app.domain.model.SearchControl;
-import com.dkostin.avro_viewer.app.domain.model.SearchProgress;
-import com.dkostin.avro_viewer.app.domain.model.SearchResult;
-import com.dkostin.avro_viewer.app.domain.model.StopReason;
+import com.dkostin.avro_viewer.app.domain.model.*;
 import com.dkostin.avro_viewer.app.domain.model.fileinfo.AvroFileInfo;
 import com.dkostin.avro_viewer.app.domain.model.filter.FilterGroup;
 import com.dkostin.avro_viewer.app.service.api.AvroFileService;
