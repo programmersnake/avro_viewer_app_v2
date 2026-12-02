@@ -1,0 +1,62 @@
+/* =========================================================
+   theme-dark.css — Minimalist dark color tokens
+   ========================================================= */
+
+.root {
+    -fx-font-family: "Inter", "Segoe UI", "Arial";
+    -fx-base: #1b1f27;
+    -fx-background-color: -c-bg;
+    -fx-text-fill: -c-text;
+
+    /* Surfaces */
+    -c-bg: #161920;
+    -c-surface: #1d212b;
+    -c-surface-2: #191c24;
+    -c-menu-surface: #222734;
+    -c-group-bg: rgba(255, 255, 255, 0.025);
+
+    /* Text */
+    -c-text: #e6e9ef;
+    -c-text-muted: rgba(230, 233, 239, 0.62);
+
+    /* Borders */
+    -c-border: rgba(255, 255, 255, 0.08);
+    -c-border-strong: rgba(255, 255, 255, 0.14);
+
+    /* Controls */
+    -c-control: rgba(255, 255, 255, 0.055);
+    -c-control-hover: rgba(255, 255, 255, 0.10);
+    -c-control-pressed: rgba(255, 255, 255, 0.15);
+
+    /* Accent */
+    -c-accent: #60a5fa;
+    -c-accent-bg: rgba(96, 165, 250, 0.18);
+    -c-accent-hover: rgba(96, 165, 250, 0.28);
+    -c-accent-border: rgba(96, 165, 250, 0.65);
+
+    /* Danger */
+    -c-danger: #f87171;
+    -c-danger-bg: rgba(248, 113, 113, 0.16);
+    -c-danger-hover: rgba(248, 113, 113, 0.26);
+    -c-danger-border: rgba(248, 113, 113, 0.42);
+    -c-danger-text: #fecaca;
+
+    /* Table */
+    -c-table-header: rgba(255, 255, 255, 0.035);
+    -c-row-separator: rgba(255, 255, 255, 0.045);
+    -c-row: transparent;
+    -c-row-hover: rgba(255, 255, 255, 0.045);
+    -c-accent-row-selected: rgba(96, 165, 250, 0.18);
+
+    /* Shadow */
+    -c-shadow: rgba(0, 0, 0, 0.45);
+
+    /* JSON Inspector */
+    -c-json-key: #d2a8ff;
+    -c-json-string: #7ee787;
+    -c-json-number: #79c0ff;
+    -c-json-boolean: #ff7b72;
+    -c-json-object: #ffa657;
+    -c-json-array: #a5d6ff;
+    -c-json-highlight: #ffb703;
+}

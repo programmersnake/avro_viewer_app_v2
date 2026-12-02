@@ -42,61 +42,52 @@ jobs:
       - name: Build with Maven
         run: mvn -B clean install -DskipTests --file pom.xml
 
-      # 3. Copy dependencies
+      # 3. Copy GUI dependencies
       - name: Copy dependencies
-        run: mvn dependency:copy-dependencies --file impl/pom.xml
+        run: mvn dependency:copy-dependencies --file gui/pom.xml
 
-      # 4. Debug & Bundle
+      # 4. Prepare bundle directory
       - name: Prepare bundle directory
         shell: bash
         run: |
-          echo "Listing target directory for debugging:"
-          ls -R impl/target
-          
-          mkdir -p impl/target/bundle
-          
-          cp impl/target/avro-viewer-app-impl-*.jar impl/target/bundle/
-          
-          cp impl/target/dependency/*.jar impl/target/bundle/
+          mkdir -p gui/target/bundle
+          cp gui/target/avro-viewer-app-gui-*.jar gui/target/bundle/
+          cp gui/target/dependency/*.jar gui/target/bundle/
 
       # 5. jpackage stage
       - name: Run jpackage
         shell: bash
         run: |
           VER="$APP_VERSION"
-          MAIN_JAR="avro-viewer-app-impl-$VER.jar"
+          MAIN_JAR="avro-viewer-app-gui-$VER.jar"
           APP_NAME="AvroViewer"
-          
+
           if [ "$RUNNER_OS" == "Windows" ]; then
             TYPE="app-image"
-            ICON="impl/src/main/resources/icon.ico"
+            ICON="gui/src/main/resources/icon.ico"
             EXTRA_ARGS="--win-console"
             OUTPUT_NAME="AvroViewer-Windows"
-          
           elif [ "$RUNNER_OS" == "macOS" ]; then
             TYPE="app-image"
-            ICON="impl/src/main/resources/icon.icns"
+            ICON="gui/src/main/resources/icon.icns"
             EXTRA_ARGS="--mac-package-identifier com.dkostin.avroviewer"
             OUTPUT_NAME="AvroViewer-macOS"
-          
           else
             TYPE="app-image"
-            ICON="impl/src/main/resources/icon.png"
+            ICON="gui/src/main/resources/icon.png"
             EXTRA_ARGS=""
             OUTPUT_NAME="AvroViewer-Linux"
           fi
-
-          echo "Building $APP_NAME..."
 
           jpackage \
             --type $TYPE \
             --name "$APP_NAME" \
             --app-version "$VER" \
-            --input "impl/target/bundle" \
+            --input "gui/target/bundle" \
             --main-jar "$MAIN_JAR" \
             --main-class "com.dkostin.avro_viewer.app.Main" \
             --dest "dist" \
-            --module-path "impl/target/dependency" \
+            --module-path "gui/target/dependency" \
             --add-modules javafx.controls,javafx.fxml,javafx.graphics,java.naming,jdk.unsupported,java.sql \
             --java-options "--enable-native-access=javafx.graphics" \
             --java-options "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED" \
@@ -120,35 +111,21 @@ jobs:
             NAME="AvroViewer-Windows-${{ env.APP_VERSION }}.zip"
             7z a "$NAME" "AvroViewer-Windows"
           elif [ "$RUNNER_OS" == "macOS" ]; then
-             NAME="AvroViewer-macOS-${{ env.APP_VERSION }}.zip"
-             # Тут ми архівуємо вже перейменований .app
-             zip -r "$NAME" "AvroViewer-macOS.app" 
+            NAME="AvroViewer-macOS-${{ env.APP_VERSION }}.zip"
+            zip -r "$NAME" "AvroViewer-macOS.app"
           else
-             NAME="AvroViewer-Linux-${{ env.APP_VERSION }}.zip"
-             zip -r "$NAME" "AvroViewer-Linux"
+            NAME="AvroViewer-Linux-${{ env.APP_VERSION }}.zip"
+            zip -r "$NAME" "AvroViewer-Linux"
           fi
+          cp ../cli/target/avro-viewer-cli.jar "avro-viewer-cli-${{ env.APP_VERSION }}.jar"
           echo "ARTIFACT_PATH=dist/$NAME" >> $GITHUB_ENV
-
-      # 6. Archive
-      - name: Archive Release
-        shell: bash
-        run: |
-          cd dist
-          if [ "$RUNNER_OS" == "Windows" ]; then
-            NAME="AvroViewer-Windows-${{ env.APP_VERSION }}.zip"
-            7z a "$NAME" "AvroViewer-Windows"
-          elif [ "$RUNNER_OS" == "macOS" ]; then
-             NAME="AvroViewer-macOS-${{ env.APP_VERSION }}.zip"
-             zip -r "$NAME" "AvroViewer-macOS.app" 
-          else
-             NAME="AvroViewer-Linux-${{ env.APP_VERSION }}.zip"
-             zip -r "$NAME" "AvroViewer-Linux"
-          fi
-          echo "ARTIFACT_PATH=dist/$NAME" >> $GITHUB_ENV
+          echo "CLI_ARTIFACT_PATH=dist/avro-viewer-cli-${{ env.APP_VERSION }}.jar" >> $GITHUB_ENV
 
       # 7. Upload
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: ${{ env.ARTIFACT_PATH }}
+          files: |
+            ${{ env.ARTIFACT_PATH }}
+            ${{ env.CLI_ARTIFACT_PATH }}

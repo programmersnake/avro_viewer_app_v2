@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<BorderPane xmlns="http://javafx.com/javafx"
+            xmlns:fx="http://javafx.com/fxml"
+            fx:controller="com.dkostin.avro_viewer.app.ui.main.MainController"
+            styleClass="surface">
+
+    <!-- Minimalist Top Bar -->
+    <top>
+        <HBox spacing="8" alignment="CENTER_LEFT" styleClass="topbar">
+            <padding>
+                <Insets top="8" right="12" bottom="8" left="12"/>
+            </padding>
+
+            <Button fx:id="openBtn" text="Open…" onAction="#onOpenFile" styleClass="btn">
+                <tooltip><Tooltip text="Open .avro file (Shortcut+O)"/></tooltip>
+            </Button>
+            <Button fx:id="reloadBtn" text="↻" onAction="#onReloadFile" styleClass="btn, btn-icon" disable="true">
+                <tooltip><Tooltip text="Reload current file (F5)"/></tooltip>
+            </Button>
+            <Button fx:id="fileInfoBtn" text="Info" onAction="#onFileInfo" styleClass="btn" disable="true">
+                <tooltip><Tooltip text="Schema, fields, and file metadata (Shortcut+I)"/></tooltip>
+            </Button>
+
+            <HBox fx:id="fileBadgeBox" spacing="8" alignment="CENTER_LEFT" styleClass="file-badge"
+                  onMouseClicked="#onFileInfo" visible="false" managed="false">
+                <Label fx:id="fileNameBadge" styleClass="file-badge-name"/>
+                <Label fx:id="fileMetaBadge" styleClass="file-badge-meta"/>
+            </HBox>
+
+            <Region HBox.hgrow="ALWAYS"/>
+
+            <Button fx:id="exportJsonBtn" text="Export JSON" onAction="#onExportJson" styleClass="btn" disable="true">
+                <tooltip><Tooltip text="Export visible rows to JSON"/></tooltip>
+            </Button>
+            <Button fx:id="exportCsvBtn" text="Export CSV" onAction="#onExportCsv" styleClass="btn" disable="true">
+                <tooltip><Tooltip text="Export visible or all matching records to CSV"/></tooltip>
+            </Button>
+            <ToggleButton fx:id="themeToggle" text="☾" onAction="#onThemeToggle" styleClass="btn, btn-icon"/>
+        </HBox>
+    </top>
+
+    <!-- Collapsible Filters + Main Table -->
+    <center>
+        <VBox VBox.vgrow="ALWAYS">
+
+            <!-- Collapsible Filter Panel -->
+            <VBox spacing="8" styleClass="filter-panel">
+                <padding>
+                    <Insets top="8" right="12" bottom="8" left="12"/>
+                </padding>
+
+                <HBox spacing="8" alignment="CENTER_LEFT">
+                    <Button fx:id="toggleFiltersBtn" text="▾ Filters" onAction="#onToggleFilters" styleClass="btn-ghost, strong"/>
+                    <Label fx:id="activeFiltersBadge" styleClass="active-badge" visible="false" managed="false"/>
+
+                    <HBox spacing="2" styleClass="segmented, segmented-compact">
+                        <ToggleButton fx:id="builderModeBtn" text="Builder" onAction="#onFilterModeToggle" selected="true"/>
+                        <ToggleButton fx:id="exprModeBtn" text="Expr" onAction="#onFilterModeToggle"/>
+                    </HBox>
+
+                    <Button fx:id="addGroupBtn" text="+ OR group" onAction="#onAddGroup" styleClass="btn-ghost"/>
+
+                    <Region HBox.hgrow="ALWAYS"/>
+
+                    <Label text="Max:" styleClass="caption"/>
+                    <TextField fx:id="maxResultsField" prefWidth="75" promptText="500" text="500"/>
+                    <Button fx:id="copyCliBtn" text="Copy CLI" onAction="#onCopyCli" styleClass="btn" disable="true">
+                        <tooltip><Tooltip text="Copy equivalent ./avroviewer query command for terminal or AI use"/></tooltip>
+                    </Button>
+                    <Button fx:id="clearBtn" text="Clear" onAction="#onClearFilters" styleClass="btn"/>
+                    <Button fx:id="applyBtn" text="Apply" onAction="#onApplyFilters" styleClass="btn-primary" disable="true"/>
+                </HBox>
+
+                <ScrollPane fx:id="filtersBody" fitToWidth="true" maxHeight="200"
+                            vbarPolicy="AS_NEEDED" hbarPolicy="NEVER"
+                            styleClass="filters-scroll">
+                    <content>
+                        <VBox fx:id="filtersBox" spacing="6" styleClass="filters-list"/>
+                    </content>
+                </ScrollPane>
+            </VBox>
+
+            <!-- Data Table -->
+            <VBox VBox.vgrow="ALWAYS">
+                <padding>
+                    <Insets top="8" right="12" bottom="8" left="12"/>
+                </padding>
+                <TableView fx:id="table" VBox.vgrow="ALWAYS"/>
+            </VBox>
+        </VBox>
+    </center>
+
+    <!-- Compact Pagination & Status Bar -->
+    <bottom>
+        <HBox spacing="10" alignment="CENTER_LEFT" styleClass="bottombar">
+            <padding>
+                <Insets top="6" right="12" bottom="6" left="12"/>
+            </padding>
+
+            <Button fx:id="prevBtn" text="‹ Prev" onAction="#onPrevPage" styleClass="btn" disable="true"/>
+            <HBox fx:id="pageJumpBox" spacing="5" alignment="CENTER_LEFT">
+                <Label text="Page" styleClass="caption"/>
+                <TextField fx:id="pageInputField" prefWidth="50" text="1" onAction="#onJumpToPage" disable="true">
+                    <tooltip><Tooltip text="Enter page number and press Enter to jump"/></tooltip>
+                </TextField>
+                <Label fx:id="pageTotalLabel" styleClass="caption" visible="false" managed="false"/>
+            </HBox>
+            <Label fx:id="pageLabel" text="Page 1" styleClass="caption" visible="false" managed="false"/>
+            <Button fx:id="nextBtn" text="Next ›" onAction="#onNextPage" styleClass="btn" disable="true"/>
+
+            <Separator orientation="VERTICAL"/>
+
+            <Label text="Rows:" styleClass="caption"/>
+            <ComboBox fx:id="pageSizeCombo" prefWidth="78"/>
+
+            <Region HBox.hgrow="ALWAYS"/>
+
+            <ProgressBar fx:id="searchProgressBar" prefWidth="110" visible="false" managed="false"/>
+            <Label fx:id="statusLabel" text="Ready" styleClass="caption"/>
+        </HBox>
+    </bottom>
+</BorderPane>

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLI_JAR="$SCRIPT_DIR/cli/target/avro-viewer-cli.jar"
+
+if [[ ! -f "$CLI_JAR" ]]; then
+  echo "CLI jar not found at $CLI_JAR. Build first with: mvn -B package -DskipTests" >&2
+  exit 1
+fi
+
+JAVA_BIN="java"
+if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+  JAVA_BIN="${JAVA_HOME}/bin/java"
+fi
+
+exec "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -jar "$CLI_JAR" "$@"
