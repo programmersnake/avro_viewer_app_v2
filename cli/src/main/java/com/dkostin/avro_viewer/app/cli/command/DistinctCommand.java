@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class DistinctCommand {
@@ -39,7 +40,7 @@ public final class DistinctCommand {
         String whereExpr = parsed.get("--where");
         List<String> compactFilters = parsed.getAll("--filter");
         int topN = parsed.getInt("--top", 20);
-        String format = parsed.getOrDefault("json", "--format").toLowerCase();
+        String format = parsed.getOrDefault("json", "--format").toLowerCase(Locale.ROOT);
 
         if (topN <= 0) {
             throw new CliArgs.CliUsageException("--top must be > 0");

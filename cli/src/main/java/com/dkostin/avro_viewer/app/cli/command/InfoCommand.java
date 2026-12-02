@@ -13,6 +13,7 @@ import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class InfoCommand {
@@ -27,7 +28,7 @@ public final class InfoCommand {
         }
 
         Path file = CliOutput.requireExistingFile(parsed.positional(0, "file"));
-        String format = parsed.getOrDefault("json", "--format").toLowerCase();
+        String format = parsed.getOrDefault("json", "--format").toLowerCase(Locale.ROOT);
         boolean noCount = parsed.hasFlag("--no-count");
 
         AvroFileInfo info = fileService.readFileInfo(file);

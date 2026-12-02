@@ -7,6 +7,7 @@ import com.dkostin.avro_viewer.app.util.JsonSerializer;
 import java.io.PrintStream;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class GuideCommand {
@@ -16,7 +17,7 @@ public final class GuideCommand {
     public static int execute(String[] args, PrintStream out) {
         CliArgs parsed = CliArgs.parse(args, 1);
         parsed.requireNoUnknownFlags("--format", "--help", "-h");
-        String format = parsed.getOrDefault("markdown", "--format").toLowerCase();
+        String format = parsed.getOrDefault("markdown", "--format").toLowerCase(Locale.ROOT);
 
         switch (format) {
             case "json" -> out.println(JsonSerializer.toJsonSafe(buildJsonGuide()));

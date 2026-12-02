@@ -22,6 +22,8 @@ import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+import org.apache.avro.Schema;
+import org.apache.avro.SchemaFormatter;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -708,7 +710,7 @@ public class FileInfoWindow {
         copySchemaBtn.setOnAction(_ -> {
             if (currentInfo != null) {
                 boolean pretty = !compactJsonToggle.isSelected();
-                copyToClipboard(currentInfo.schema().toString(pretty), copySchemaBtn, "Copied!");
+                copyToClipboard(formatSchemaJson(currentInfo.schema(), pretty), copySchemaBtn, "Copied!");
             }
         });
 
@@ -742,8 +744,12 @@ public class FileInfoWindow {
     private void refreshSchemaText() {
         if (currentInfo == null) return;
         boolean pretty = compactJsonToggle == null || !compactJsonToggle.isSelected();
-        schemaTextArea.setText(currentInfo.schema().toString(pretty));
+        schemaTextArea.setText(formatSchemaJson(currentInfo.schema(), pretty));
         recomputeSchemaMatches(true);
+    }
+
+    private static String formatSchemaJson(Schema schema, boolean pretty) {
+        return SchemaFormatter.format(pretty ? "json/pretty" : "json/inline", schema);
     }
 
     private void recomputeSchemaMatches(boolean jumpToFirst) {
@@ -808,7 +814,7 @@ public class FileInfoWindow {
         File target = chooser.showSaveDialog(stage);
         if (target != null) {
             try {
-                String json = currentInfo.schema().toString(true);
+                String json = formatSchemaJson(currentInfo.schema(), true);
                 AtomicFileWriter.write(target.toPath(), tmp -> Files.writeString(tmp, json));
             } catch (Exception e) {
                 errorHandler.accept("Failed to save schema file", e);

@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.PrintStream;
 import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * Headless CLI entry point for Avro inspection, filtering, analytics, and AI agent workflows.
@@ -54,7 +55,7 @@ public final class CliMain {
             return EXIT_OK;
         }
 
-        String command = normalized[0].toLowerCase();
+        String command = normalized[0].toLowerCase(Locale.ROOT);
         if (normalized.length > 1 && Arrays.stream(normalized, 1, normalized.length).anyMatch(CliMain::isHelpFlag)) {
             printCommandHelp(command, out);
             return EXIT_OK;
@@ -165,7 +166,8 @@ public final class CliMain {
                 stderrAppender.start();
                 root.addAppender(stderrAppender);
             }
-        } catch (Throwable ignored) {
+        } catch (RuntimeException ignored) {
+            // Best-effort stderr logback redirect; CLI works even without Logback runtime configuration
         }
     }
 }

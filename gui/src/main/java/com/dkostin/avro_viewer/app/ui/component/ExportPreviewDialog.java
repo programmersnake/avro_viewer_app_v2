@@ -869,7 +869,7 @@ public class ExportPreviewDialog {
             ContextMenu menu = new ContextMenu();
             MenuItem copyCell = new MenuItem("Copy Cell Value");
             copyCell.setOnAction(_ -> {
-                TablePosition<Map<String, String>, ?> pos = previewTable.getFocusModel().getFocusedCell();
+                TablePosition<?, ?> pos = previewTable.getFocusModel().getFocusedCell();
                 if (!row.isEmpty() && pos != null && pos.getTableColumn() != null) {
                     String colName = pos.getTableColumn().getText();
                     if (!"#".equals(colName)) {
@@ -879,7 +879,7 @@ public class ExportPreviewDialog {
             });
             MenuItem copyHeader = new MenuItem("Copy Column Name");
             copyHeader.setOnAction(_ -> {
-                TablePosition<Map<String, String>, ?> pos = previewTable.getFocusModel().getFocusedCell();
+                TablePosition<?, ?> pos = previewTable.getFocusModel().getFocusedCell();
                 if (pos != null && pos.getTableColumn() != null) {
                     String colName = pos.getTableColumn().getText();
                     if (!"#".equals(colName)) {

@@ -81,7 +81,7 @@ class CliE2ETest {
         assertTrue(infoRes.stderr().isEmpty());
         JsonNode infoJson = MAPPER.readTree(infoRes.stdout());
         assertEquals(15, infoJson.get("recordCount").asInt());
-        assertEquals("SensorEvent", infoJson.get("schema").get("name").asText());
+        assertEquals("SensorEvent", infoJson.get("schema").get("name").asString());
 
         // schema --format paths
         ExecResult schemaPaths = exec("schema", fileA.toString(), "--format", "paths", "--filter", "env");
@@ -107,7 +107,7 @@ class CliE2ETest {
         JsonNode statsJson = MAPPER.readTree(statsRes.stdout());
         assertEquals(15, statsJson.get("scannedRecords").asInt());
         assertEquals(3, statsJson.get("fields").size());
-        assertEquals("id", statsJson.get("fields").get(0).get("path").asText());
+        assertEquals("id", statsJson.get("fields").get(0).get("path").asString());
         assertEquals(15, statsJson.get("fields").get(0).get("nonNullCount").asInt());
 
         // distinct with --where
@@ -151,7 +151,7 @@ class CliE2ETest {
         assertEquals(3, lines.size());
         for (String line : lines) {
             JsonNode row = MAPPER.readTree(line);
-            assertEquals("prod", row.get("meta.env").asText());
+            assertEquals("prod", row.get("meta.env").asString());
         }
 
         // count-only

@@ -51,7 +51,7 @@ public final class QueryCommand {
         long limit = parsed.getLong("--limit", 0);
         long offset = parsed.getLong("--offset", 0);
         boolean countOnly = parsed.hasFlag("--count-only");
-        String format = parsed.getOrDefault("jsonl", "--format").toLowerCase();
+        String format = parsed.getOrDefault("jsonl", "--format").toLowerCase(Locale.ROOT);
         String delimiterStr = parsed.getOrDefault(",", "--delimiter");
         char delimiter = delimiterStr.equals("\\t") ? '\t' : delimiterStr.charAt(0);
         String outputOpt = parsed.get("--output");
