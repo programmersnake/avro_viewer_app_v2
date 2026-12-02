@@ -10,6 +10,7 @@ import com.dkostin.avro_viewer.app.util.JsonSerializer;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class SampleCommand {
@@ -32,7 +33,7 @@ public final class SampleCommand {
         boolean random = parsed.hasFlag("--random");
         Long seed = parsed.getNullableLong("--seed");
         List<String> selectPaths = parsed.getCsvList("--select");
-        String format = parsed.getOrDefault("jsonl", "--format").toLowerCase();
+        String format = parsed.getOrDefault("jsonl", "--format").toLowerCase(Locale.ROOT);
 
         if (count <= 0) {
             throw new CliArgs.CliUsageException("Sample count (-n/--count) must be > 0");

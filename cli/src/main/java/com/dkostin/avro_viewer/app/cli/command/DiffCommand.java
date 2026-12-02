@@ -10,6 +10,7 @@ import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class DiffCommand {
@@ -25,7 +26,7 @@ public final class DiffCommand {
 
         Path fileA = CliOutput.requireExistingFile(parsed.positional(0, "fileA"));
         Path fileB = CliOutput.requireExistingFile(parsed.positional(1, "fileB"));
-        String format = parsed.getOrDefault("json", "--format").toLowerCase();
+        String format = parsed.getOrDefault("json", "--format").toLowerCase(Locale.ROOT);
 
         if (!List.of("json", "text").contains(format)) {
             throw new CliArgs.CliUsageException("Unsupported --format for diff: " + format + " (expected json|text)");

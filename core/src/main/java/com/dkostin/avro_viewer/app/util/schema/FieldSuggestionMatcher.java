@@ -1,5 +1,7 @@
 package com.dkostin.avro_viewer.app.util.schema;
 
+import java.util.Locale;
+
 /**
  * Pure matcher for field autocomplete suggestions.
  * Matches by substring across the full dot-path as well as the leaf segment.
@@ -23,7 +25,7 @@ public final class FieldSuggestionMatcher {
             return true;
         }
 
-        String q = query.trim().toLowerCase();
+        String q = query.trim().toLowerCase(Locale.ROOT);
 
         if (isWildcard) {
             return q.equals("*") || "all fields".contains(q) || "* (all fields)".contains(q);
@@ -33,7 +35,7 @@ public final class FieldSuggestionMatcher {
             return false;
         }
 
-        String path = candidatePath.trim().toLowerCase();
+        String path = candidatePath.trim().toLowerCase(Locale.ROOT);
 
         // Direct substring of full path
         if (path.contains(q)) {

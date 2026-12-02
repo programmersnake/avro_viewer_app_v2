@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class StatsCommand {
@@ -32,7 +33,7 @@ public final class StatsCommand {
         Path file = CliOutput.requireExistingFile(parsed.positional(0, "file"));
         List<String> fields = parsed.getCsvList("--fields");
         long limitScan = parsed.getLong("--limit-scan", 0);
-        String format = parsed.getOrDefault("json", "--format").toLowerCase();
+        String format = parsed.getOrDefault("json", "--format").toLowerCase(Locale.ROOT);
 
         if (limitScan < 0) {
             throw new CliArgs.CliUsageException("--limit-scan must be >= 0");

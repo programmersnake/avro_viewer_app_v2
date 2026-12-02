@@ -1,7 +1,6 @@
 package com.dkostin.avro_viewer.app.ui.config;
 
 import com.dkostin.avro_viewer.app.config.FilterPredicateFactory;
-
 import com.dkostin.avro_viewer.app.service.api.ExportFacade;
 import com.dkostin.avro_viewer.app.service.api.FileLoader;
 import com.dkostin.avro_viewer.app.service.api.PageNavigator;

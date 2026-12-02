@@ -14,7 +14,9 @@ import javafx.util.Duration;
 import lombok.RequiredArgsConstructor;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import static com.dkostin.avro_viewer.app.ui.component.ErrorAlert.showError;
 
@@ -66,11 +68,14 @@ public class RowViewWindow {
 
     public void openJsonWindow(Map<String, Object> row, Scene ownerScene, String highlightKey) {
         try {
+            Objects.requireNonNull(ownerScene, "ownerScene");
             this.currentRowCache = row;
             this.rawJsonCache = JsonSerializer.toJsonSafe(row);
 
-            if (jsonStage == null) {
-                initStage(ownerScene);
+            Stage activeStage = jsonStage;
+            if (activeStage == null) {
+                activeStage = initStage(ownerScene);
+                jsonStage = activeStage;
             }
 
             if (filterField != null) {
@@ -104,8 +109,8 @@ public class RowViewWindow {
                 }
             }
 
-            jsonStage.show();
-            jsonStage.toFront();
+            activeStage.show();
+            activeStage.toFront();
 
         } catch (Exception ex) {
             showError("JSON structure view failed", ex);
@@ -114,7 +119,7 @@ public class RowViewWindow {
 
     private void applyFilter(String query) {
         if (currentRowCache == null) return;
-        this.currentFilterQuery = query == null ? "" : query.trim().toLowerCase();
+        this.currentFilterQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
 
         TreeItem<JsonTreeNode> root = buildTree("root", currentRowCache);
         if (!currentFilterQuery.isEmpty()) {
@@ -134,8 +139,8 @@ public class RowViewWindow {
         JsonTreeNode value = node.getValue();
         boolean matchesSelf = false;
         if (value != null) {
-            String key = value.key() != null ? value.key().toLowerCase() : "";
-            String valStr = value.value() != null ? String.valueOf(value.value()).toLowerCase() : "";
+            String key = value.key() != null ? value.key().toLowerCase(Locale.ROOT) : "";
+            String valStr = value.value() != null ? String.valueOf(value.value()).toLowerCase(Locale.ROOT) : "";
             matchesSelf = key.contains(query) || valStr.contains(query);
         }
 
@@ -173,19 +178,20 @@ public class RowViewWindow {
         rawJsonCache = null;
     }
 
-    private void initStage(Scene ownerScene) {
+    private Stage initStage(Scene ownerScene) {
         // 1. Create Components
         createTreeView();
         ToolBar toolBar = createToolBar();
         BorderPane rootLayout = createLayout(toolBar);
 
         // 2. Setup Stage & Scene
-        jsonStage = new Stage();
-        jsonStage.setTitle("Record Inspector");
-        jsonStage.initOwner(ownerScene.getWindow());
-        jsonStage.initModality(javafx.stage.Modality.NONE);
+        Stage newStage = new Stage();
+        newStage.setTitle("Record Inspector");
+        newStage.initOwner(ownerScene.getWindow());
+        newStage.initModality(javafx.stage.Modality.NONE);
 
-        createScene(rootLayout, ownerScene);
+        createScene(newStage, rootLayout, ownerScene);
+        return newStage;
     }
 
     private void createTreeView() {
@@ -238,7 +244,7 @@ public class RowViewWindow {
         return root;
     }
 
-    private void createScene(BorderPane root, Scene ownerScene) {
+    private void createScene(Stage targetStage, BorderPane root, Scene ownerScene) {
         Scene scene = new Scene(root, 700, 800);
 
         if (ownerScene.getStylesheets() != null) {
@@ -248,7 +254,7 @@ public class RowViewWindow {
         // Keyboard Shortcuts
         setupAccelerators(scene);
 
-        jsonStage.setScene(scene);
+        targetStage.setScene(scene);
     }
 
     // --- Actions & Event Handlers ---
@@ -505,7 +511,7 @@ public class RowViewWindow {
             // 1. Configure Key Text
             keyText.getStyleClass().clear();
             keyText.getStyleClass().add(isContainer ? CSS_JSON_KEY_CONTAINER : CSS_JSON_KEY);
-            if (!currentFilterQuery.isEmpty() && item.key().toLowerCase().contains(currentFilterQuery)) {
+            if (!currentFilterQuery.isEmpty() && item.key().toLowerCase(Locale.ROOT).contains(currentFilterQuery)) {
                 keyText.getStyleClass().add("json-highlight-match");
             }
             keyText.setText(item.key());
@@ -572,7 +578,7 @@ public class RowViewWindow {
                 }
                 case OBJECT, ARRAY -> { /* handled in updateItem */ }
             }
-            if (!currentFilterQuery.isEmpty() && valStr.toLowerCase().contains(currentFilterQuery)) {
+            if (!currentFilterQuery.isEmpty() && valStr.toLowerCase(Locale.ROOT).contains(currentFilterQuery)) {
                 valueText.getStyleClass().add("json-highlight-match");
             }
         }

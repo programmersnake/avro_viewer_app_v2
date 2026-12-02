@@ -14,14 +14,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.RandomAccessFile;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,6 +75,18 @@ class AvroBlockScannerTest {
         assertEquals(0, index.blockContaining(25));
         assertEquals(0, index.blockContaining(49));
         assertThrows(IndexOutOfBoundsException.class, () -> index.blockContaining(50));
+    }
+
+    @Test
+    void testBlockIndexValueSemanticsForArrayFields() {
+        BlockIndex a = new BlockIndex(100, new long[]{16L, 256L}, new long[]{0L, 50L});
+        BlockIndex b = new BlockIndex(100, new long[]{16L, 256L}, new long[]{0L, 50L});
+        BlockIndex different = new BlockIndex(100, new long[]{16L, 300L}, new long[]{0L, 50L});
+
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+        assertNotEquals(a, different);
+        assertTrue(a.toString().contains("256"));
     }
 
     @Test

@@ -27,6 +27,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
+          check-latest: true
           cache: 'maven'
 
       # 1. Prepare Version
@@ -88,7 +89,7 @@ jobs:
             --main-class "com.dkostin.avro_viewer.app.Main" \
             --dest "dist" \
             --module-path "gui/target/dependency" \
-            --add-modules javafx.controls,javafx.fxml,javafx.graphics,java.naming,jdk.unsupported,java.sql \
+            --add-modules javafx.controls,javafx.fxml,javafx.graphics,java.naming,java.prefs,jdk.unsupported,java.sql \
             --java-options "--enable-native-access=javafx.graphics" \
             --java-options "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED" \
             --icon "$ICON" \

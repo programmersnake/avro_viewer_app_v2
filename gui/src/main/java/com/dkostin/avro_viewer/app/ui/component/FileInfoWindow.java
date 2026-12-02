@@ -22,6 +22,8 @@ import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+import org.apache.avro.Schema;
+import org.apache.avro.SchemaFormatter;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -109,18 +111,21 @@ public class FileInfoWindow {
                      Supplier<OptionalLong> knownCountSupplier,
                      Callable<Long> countSupplier,
                      Consumer<String> onFilterByPath) {
+        Objects.requireNonNull(ownerScene, "ownerScene");
         this.currentInfo = Objects.requireNonNull(info, "info");
         this.onFilterByPath = onFilterByPath;
 
-        if (stage == null) {
-            initStage(ownerScene);
+        Stage activeStage = stage;
+        if (activeStage == null) {
+            activeStage = initStage(ownerScene);
+            stage = activeStage;
         }
         syncStyles(ownerScene.getStylesheets());
 
         refresh(info, knownCountSupplier, countSupplier);
 
-        stage.show();
-        stage.toFront();
+        activeStage.show();
+        activeStage.toFront();
     }
 
     public void refresh(AvroFileInfo info,
@@ -153,13 +158,13 @@ public class FileInfoWindow {
 
     // ---------------- UI Initialization ----------------
 
-    private void initStage(Scene ownerScene) {
-        stage = new Stage();
-        stage.setTitle("File Info");
-        stage.initOwner(ownerScene.getWindow());
-        stage.initModality(Modality.NONE);
-        stage.setMinWidth(760);
-        stage.setMinHeight(540);
+    private Stage initStage(Scene ownerScene) {
+        Stage newStage = new Stage();
+        newStage.setTitle("File Info");
+        newStage.initOwner(ownerScene.getWindow());
+        newStage.initModality(Modality.NONE);
+        newStage.setMinWidth(760);
+        newStage.setMinHeight(540);
 
         BorderPane rootLayout = new BorderPane();
         rootLayout.getStyleClass().add("surface");
@@ -186,12 +191,13 @@ public class FileInfoWindow {
 
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
-                stage.close();
+                newStage.close();
             }
         });
 
-        stage.setOnCloseRequest(_ -> countRequestSeq.incrementAndGet());
-        stage.setScene(scene);
+        newStage.setOnCloseRequest(_ -> countRequestSeq.incrementAndGet());
+        newStage.setScene(scene);
+        return newStage;
     }
 
     private Node createOverviewCard() {
@@ -517,7 +523,7 @@ public class FileInfoWindow {
         this.cachedRootNode = SchemaCatalog.tree(info.schema());
         this.totalFieldCount = countTreeNodes(cachedRootNode);
         fieldsBtn.setText("Fields (" + totalFieldCount + ")");
-        fieldsTreeTable.setRoot(buildTreeItem(cachedRootNode));
+        fieldsTreeTable.setRoot(cachedRootNode != null ? buildTreeItem(cachedRootNode) : null);
         fieldsFilterField.clear();
         updateFieldsMatchCount(totalFieldCount, "");
         clearNodeDetails();
@@ -533,10 +539,16 @@ public class FileInfoWindow {
     }
 
     private TreeItem<SchemaNode> buildTreeItem(SchemaNode node) {
+        if (node == null) {
+            return null;
+        }
         TreeItem<SchemaNode> item = new TreeItem<>(node);
         item.setExpanded(node.depth() <= 1);
         for (SchemaNode child : node.children()) {
-            item.getChildren().add(buildTreeItem(child));
+            TreeItem<SchemaNode> childItem = buildTreeItem(child);
+            if (childItem != null) {
+                item.getChildren().add(childItem);
+            }
         }
         return item;
     }
@@ -698,7 +710,7 @@ public class FileInfoWindow {
         copySchemaBtn.setOnAction(_ -> {
             if (currentInfo != null) {
                 boolean pretty = !compactJsonToggle.isSelected();
-                copyToClipboard(currentInfo.schema().toString(pretty), copySchemaBtn, "Copied!");
+                copyToClipboard(formatSchemaJson(currentInfo.schema(), pretty), copySchemaBtn, "Copied!");
             }
         });
 
@@ -721,7 +733,7 @@ public class FileInfoWindow {
         schemaView = pane;
     }
 
-    private void updateSchemaView(AvroFileInfo info) {
+    private void updateSchemaView(AvroFileInfo ignored) {
         if (compactJsonToggle != null) {
             compactJsonToggle.setSelected(false);
         }
@@ -732,8 +744,12 @@ public class FileInfoWindow {
     private void refreshSchemaText() {
         if (currentInfo == null) return;
         boolean pretty = compactJsonToggle == null || !compactJsonToggle.isSelected();
-        schemaTextArea.setText(currentInfo.schema().toString(pretty));
+        schemaTextArea.setText(formatSchemaJson(currentInfo.schema(), pretty));
         recomputeSchemaMatches(true);
+    }
+
+    private static String formatSchemaJson(Schema schema, boolean pretty) {
+        return SchemaFormatter.format(pretty ? "json/pretty" : "json/inline", schema);
     }
 
     private void recomputeSchemaMatches(boolean jumpToFirst) {
@@ -798,7 +814,7 @@ public class FileInfoWindow {
         File target = chooser.showSaveDialog(stage);
         if (target != null) {
             try {
-                String json = currentInfo.schema().toString(true);
+                String json = formatSchemaJson(currentInfo.schema(), true);
                 AtomicFileWriter.write(target.toPath(), tmp -> Files.writeString(tmp, json));
             } catch (Exception e) {
                 errorHandler.accept("Failed to save schema file", e);

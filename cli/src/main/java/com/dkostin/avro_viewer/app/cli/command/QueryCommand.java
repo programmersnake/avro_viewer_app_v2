@@ -20,11 +20,7 @@ import com.dkostin.avro_viewer.app.util.FieldProjector;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
 import org.apache.avro.Schema;
 
-import java.io.BufferedWriter;
-import java.io.IOException;
-import java.io.OutputStreamWriter;
-import java.io.PrintStream;
-import java.io.Writer;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,7 +51,7 @@ public final class QueryCommand {
         long limit = parsed.getLong("--limit", 0);
         long offset = parsed.getLong("--offset", 0);
         boolean countOnly = parsed.hasFlag("--count-only");
-        String format = parsed.getOrDefault("jsonl", "--format").toLowerCase();
+        String format = parsed.getOrDefault("jsonl", "--format").toLowerCase(Locale.ROOT);
         String delimiterStr = parsed.getOrDefault(",", "--delimiter");
         char delimiter = delimiterStr.equals("\\t") ? '\t' : delimiterStr.charAt(0);
         String outputOpt = parsed.get("--output");

@@ -9,12 +9,14 @@ import com.dkostin.avro_viewer.app.service.api.AvroFileService;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
 import com.dkostin.avro_viewer.app.util.schema.FieldSuggestionMatcher;
 import com.dkostin.avro_viewer.app.util.schema.SchemaCatalog;
+import org.apache.avro.SchemaFormatter;
 
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class SchemaCommand {
@@ -29,13 +31,13 @@ public final class SchemaCommand {
         }
 
         Path file = CliOutput.requireExistingFile(parsed.positional(0, "file"));
-        String format = parsed.hasFlag("--raw") ? "json" : parsed.getOrDefault("paths", "--format").toLowerCase();
+        String format = parsed.hasFlag("--raw") ? "json" : parsed.getOrDefault("paths", "--format").toLowerCase(Locale.ROOT);
         String filterQuery = parsed.get("--filter");
 
         AvroFileInfo info = fileService.readFileInfo(file);
 
         switch (format) {
-            case "json", "avsc" -> out.println(info.schema().toString(true));
+            case "json", "avsc" -> out.println(SchemaFormatter.format("json/pretty", info.schema()));
             case "paths" -> {
                 List<SchemaNode> nodes = SchemaCatalog.paths(info.schema());
                 List<Map<String, Object>> outNodes = new ArrayList<>();

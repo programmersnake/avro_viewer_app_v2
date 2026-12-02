@@ -264,7 +264,7 @@ public class TableViewWindow {
     }
 
     private String focusedColumnName() {
-        TablePosition<Map<String, Object>, ?> focusedCell = tableView.getFocusModel().getFocusedCell();
+        TablePosition<?, ?> focusedCell = tableView.getFocusModel().getFocusedCell();
         if (focusedCell != null && focusedCell.getTableColumn() != null) {
             return focusedCell.getTableColumn().getText();
         }
