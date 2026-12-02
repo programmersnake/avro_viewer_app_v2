@@ -20,5 +20,8 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      - name: Build with Maven
-        run: mvn -B verify --file pom.xml
+      - name: Install Xvfb for JavaFX E2E tests
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: Build and verify with Maven
+        run: xvfb-run -a mvn -B verify --file pom.xml
