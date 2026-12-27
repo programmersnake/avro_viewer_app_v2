@@ -46,17 +46,18 @@ public final class SchemaCatalog {
         }
 
         List<SchemaNode> result = new ArrayList<>();
-        collectPaths(rootNode, result);
+        Set<String> seenPaths = new HashSet<>();
+        collectPaths(rootNode, result, seenPaths);
         return Collections.unmodifiableList(result);
     }
 
-    private static void collectPaths(SchemaNode node, List<SchemaNode> out) {
+    private static void collectPaths(SchemaNode node, List<SchemaNode> out, Set<String> seenPaths) {
         if (node == null) return;
-        if (!node.path().isEmpty()) {
+        if (!node.path().isEmpty() && seenPaths.add(node.path())) {
             out.add(node);
         }
         for (SchemaNode child : node.children()) {
-            collectPaths(child, out);
+            collectPaths(child, out, seenPaths);
         }
     }
 
@@ -205,7 +206,15 @@ public final class SchemaCatalog {
         try {
             if (!field.hasDefaultValue()) return null;
             Object val = field.defaultVal();
-            if (val == null) return "null";
+            if (val == null || val == org.apache.avro.JsonProperties.NULL_VALUE) {
+                return "null";
+            }
+            if (val instanceof byte[] b) {
+                return Base64.getEncoder().encodeToString(b);
+            }
+            if (val instanceof Map<?, ?> || val instanceof Collection<?>) {
+                return com.dkostin.avro_viewer.app.util.JsonSerializer.toCompactJson(val);
+            }
             return String.valueOf(val);
         } catch (Exception e) {
             return null;

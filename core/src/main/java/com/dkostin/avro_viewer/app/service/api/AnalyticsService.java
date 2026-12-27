@@ -50,6 +50,7 @@ public interface AnalyticsService {
             long matchedRecords,
             long nonNullValues,
             int distinctTotal,
+            boolean distinctCapped,
             List<DistinctValue> topValues
     ) {}
 

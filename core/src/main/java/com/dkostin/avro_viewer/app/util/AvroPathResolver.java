@@ -51,17 +51,20 @@ public final class AvroPathResolver {
             return resolveSegments(next, valSchema, path, index + 1);
         }
 
-        if (node instanceof List<?> list) {
+        if (node instanceof List<?> list && isNonNegativeInteger(segment)) {
+            int idx;
             try {
-                int idx = Integer.parseInt(segment);
-                if (idx >= 0 && idx < list.size()) {
-                    Schema elemSchema = unwrappedSchema != null && unwrappedSchema.getType() == Schema.Type.ARRAY
-                            ? unwrappedSchema.getElementType()
-                            : null;
-                    return resolveSegments(list.get(idx), elemSchema, path, index + 1);
-                }
+                idx = Integer.parseInt(segment);
             } catch (NumberFormatException ignored) {
+                return new ResolvedNode(null, null);
             }
+            if (idx < 0 || idx >= list.size()) {
+                return new ResolvedNode(null, null);
+            }
+            Schema elemSchema = unwrappedSchema != null && unwrappedSchema.getType() == Schema.Type.ARRAY
+                    ? unwrappedSchema.getElementType()
+                    : null;
+            return resolveSegments(list.get(idx), elemSchema, path, index + 1);
         }
 
         if (node instanceof Collection<?> coll) {
@@ -69,20 +72,44 @@ public final class AvroPathResolver {
                     ? unwrappedSchema.getElementType()
                     : null;
             List<Object> results = new ArrayList<>();
+            Schema resolvedLeafSchema = null;
             for (Object item : coll) {
                 ResolvedNode res = resolveSegments(item, elemSchema, path, index);
                 if (res.value() != null) {
                     if (res.value() instanceof Collection<?> subColl) {
                         results.addAll(subColl);
+                        if (resolvedLeafSchema == null && res.schema() != null) {
+                            Schema subSchema = AvroUnions.resolveBranch(res.schema(), subColl);
+                            resolvedLeafSchema = (subSchema != null && subSchema.getType() == Schema.Type.ARRAY)
+                                    ? subSchema.getElementType()
+                                    : res.schema();
+                        }
                     } else {
                         results.add(res.value());
+                        if (resolvedLeafSchema == null && res.schema() != null) {
+                            resolvedLeafSchema = res.schema();
+                        }
                     }
                 }
             }
-            return new ResolvedNode(results.isEmpty() ? null : results, elemSchema);
+            Schema arrayResultSchema = resolvedLeafSchema != null ? Schema.createArray(resolvedLeafSchema) : null;
+            return new ResolvedNode(results.isEmpty() ? null : results, arrayResultSchema);
         }
 
         return new ResolvedNode(null, null);
+    }
+
+    private static boolean isNonNegativeInteger(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

@@ -43,6 +43,16 @@ public interface AvroFileService {
         return search(file, groups, maxResults, control);
     }
 
+    default SearchResult streamSearch(Path file,
+                                      List<FilterGroup> groups,
+                                      long startRecord,
+                                      int maxResults,
+                                      Consumer<Schema> onSchema,
+                                      Consumer<List<Map<String, Object>>> onBatch,
+                                      SearchControl control) throws Exception {
+        return streamSearch(file, groups, maxResults, onSchema, onBatch, control);
+    }
+
     default void streamQuery(Path file,
                              List<FilterGroup> groups,
                              long offset,

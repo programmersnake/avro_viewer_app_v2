@@ -13,6 +13,12 @@ public interface ExportFacade {
 
     void exportToJson(Path out, List<Map<String, Object>> rows) throws IOException;
 
+    default long exportToJsonStreaming(Path out, ExportSnapshot snapshot, ExportScope scope,
+                                       boolean jsonLines,
+                                       ExportService.ProgressListener listener) throws IOException {
+        throw new UnsupportedOperationException("exportToJsonStreaming not implemented");
+    }
+
     /**
      * FX thread. Freezes the current file, filter groups, search mode, page index, and visible rows.
      */

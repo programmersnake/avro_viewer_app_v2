@@ -17,6 +17,12 @@ public interface ExportService {
 
     void exportTableToJson(Path out, List<Map<String, Object>> rows) throws IOException;
 
+    default long exportToJsonStreaming(Path out, RecordProviderFactory providerFactory,
+                                       boolean jsonLines, long knownTotal,
+                                       ProgressListener listener) throws IOException {
+        throw new UnsupportedOperationException("exportToJsonStreaming not implemented");
+    }
+
     long exportToCsvStreaming(Path out, RecordProviderFactory providerFactory,
                               FlatteningConfig config, char delimiter,
                               ProgressListener listener) throws IOException;

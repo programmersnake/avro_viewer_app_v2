@@ -4,6 +4,7 @@ import com.dkostin.avro_viewer.app.domain.model.fileinfo.AvroFileInfo;
 import com.dkostin.avro_viewer.app.domain.model.fileinfo.FieldRule;
 import com.dkostin.avro_viewer.app.domain.model.fileinfo.SchemaNode;
 import com.dkostin.avro_viewer.app.service.impl.AtomicFileWriter;
+import com.dkostin.avro_viewer.app.ui.config.AppPreferences;
 import com.dkostin.avro_viewer.app.util.PresentationFormatter;
 import com.dkostin.avro_viewer.app.util.schema.SchemaCatalog;
 import javafx.animation.PauseTransition;
@@ -48,7 +49,16 @@ public class FileInfoWindow {
     private int totalFieldCount = 0;
     private Consumer<String> onFilterByPath;
     private final AtomicLong countRequestSeq = new AtomicLong(0);
+    private final AppPreferences preferences;
     private BiConsumer<String, Throwable> errorHandler = ErrorAlert::showError;
+
+    public FileInfoWindow() {
+        this(AppPreferences.inMemory());
+    }
+
+    public FileInfoWindow(AppPreferences preferences) {
+        this.preferences = Objects.requireNonNull(preferences, "preferences");
+    }
 
     // Overview controls
     private Label fileNameLabel;
@@ -144,6 +154,13 @@ public class FileInfoWindow {
 
     public boolean isShowing() {
         return stage != null && stage.isShowing();
+    }
+
+    public void closeIfOpen() {
+        countRequestSeq.incrementAndGet();
+        if (stage != null && stage.isShowing()) {
+            stage.close();
+        }
     }
 
     public Scene getScene() {
@@ -810,9 +827,11 @@ public class FileInfoWindow {
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Avro Schema (*.avsc)", "*.avsc"));
         String defaultName = currentInfo.fileName().replace(".avro", "") + ".avsc";
         chooser.setInitialFileName(defaultName);
+        preferences.getLastDirectory().ifPresent(dir -> chooser.setInitialDirectory(dir.toFile()));
 
         File target = chooser.showSaveDialog(stage);
         if (target != null) {
+            preferences.setLastDirectory(target.toPath().getParent());
             try {
                 String json = formatSchemaJson(currentInfo.schema(), true);
                 AtomicFileWriter.write(target.toPath(), tmp -> Files.writeString(tmp, json));

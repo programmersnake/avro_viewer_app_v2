@@ -125,6 +125,59 @@ class ExportServiceImplTest {
     }
 
     @Test
+    void testExportToJsonStreamingArrayAndJsonLines(@TempDir Path tempDir) throws IOException {
+        ExportServiceImpl service = new ExportServiceImpl();
+        List<Map<String, Object>> rows = List.of(
+                Map.of("id", 1, "value", new BigDecimal("10.50")),
+                Map.of("id", 2, "value", new BigDecimal("20.00"))
+        );
+        RecordProviderFactory factory = () -> new RowListRecordProvider(rows);
+
+        Path jsonArrayFile = tempDir.resolve("rows.json");
+        long arrCount = service.exportToJsonStreaming(jsonArrayFile, factory, false, 2L, null);
+        assertEquals(2L, arrCount);
+        String arrContent = Files.readString(jsonArrayFile);
+        assertTrue(arrContent.startsWith("[\n"));
+        assertTrue(arrContent.endsWith("\n]"));
+        assertTrue(arrContent.contains("10.5"));
+        assertFalse(arrContent.contains("10.50"));
+
+        Path jsonlFile = tempDir.resolve("rows.jsonl");
+        long lineCount = service.exportToJsonStreaming(jsonlFile, factory, true, 2L, null);
+        assertEquals(2L, lineCount);
+        List<String> lines = Files.readAllLines(jsonlFile);
+        assertEquals(2, lines.size());
+        assertTrue(lines.getFirst().contains("\"id\":1"));
+        assertTrue(lines.get(1).contains("\"value\":20"));
+        assertNoPartFiles(tempDir);
+    }
+
+    @Test
+    void testExportToJsonStreamingFallbackJsonStringProvider(@TempDir Path tempDir) throws IOException {
+        ExportServiceImpl service = new ExportServiceImpl();
+        List<String> jsonRecords = List.of(
+                "{\"id\":1,\"value\":10.50}",
+                "{\"id\":2,\"name\":\"beta\"}"
+        );
+        // ListRecordProvider does NOT override nextRecordMap() (returns null)
+        RecordProviderFactory factory = () -> new ListRecordProvider(jsonRecords);
+
+        Path jsonArrayFile = tempDir.resolve("fallback.json");
+        long written = service.exportToJsonStreaming(jsonArrayFile, factory, false, 2L, null);
+        assertEquals(2L, written);
+
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        var root = mapper.readTree(Files.readString(jsonArrayFile));
+        assertTrue(root.isArray());
+        assertEquals(2, root.size());
+        assertTrue(root.get(0).isObject(), "Elements must be JSON objects, not double-encoded strings");
+        assertEquals(1, root.get(0).get("id").asInt());
+        assertTrue(root.get(1).isObject());
+        assertEquals("beta", root.get(1).get("name").asString());
+        assertNoPartFiles(tempDir);
+    }
+
+    @Test
     void testExportCancelledBeforeWritingPreservesExistingDestination(@TempDir Path tempDir) throws IOException {
         ExportServiceImpl service = new ExportServiceImpl();
         Path destFile = tempDir.resolve("existing-file.csv");

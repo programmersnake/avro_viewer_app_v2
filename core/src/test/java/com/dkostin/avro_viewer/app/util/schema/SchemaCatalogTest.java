@@ -151,4 +151,30 @@ class SchemaCatalogTest {
         assertTrue(noteRules.stream().anyMatch(r -> r.label().equals("Required") && r.value().contains("nullable")));
         assertTrue(noteRules.stream().anyMatch(r -> r.label().equals("Default value") && r.value().equals("N/A")));
     }
+
+    @Test
+    void testNullDefaultValueAndDeduplicatedUnionPaths() {
+        Schema branchA = SchemaBuilder.record("BranchA").fields()
+                .requiredString("id")
+                .requiredString("alphaOnly")
+                .endRecord();
+        Schema branchB = SchemaBuilder.record("BranchB").fields()
+                .requiredString("id")
+                .requiredInt("betaOnly")
+                .endRecord();
+        Schema polyUnion = Schema.createUnion(Schema.create(Schema.Type.NULL), branchA, branchB);
+        Schema root = SchemaBuilder.record("Envelope").fields()
+                .optionalString("note")
+                .name("payload").type(polyUnion).withDefault(null)
+                .endRecord();
+
+        SchemaNode tree = SchemaCatalog.tree(root);
+        assertEquals("null", tree.children().get(0).defaultValue(),
+                "Avro JsonProperties.NULL_VALUE must render as literal 'null'");
+        assertEquals("null", tree.children().get(1).defaultValue());
+
+        List<String> paths = SchemaCatalog.paths(root).stream().map(SchemaNode::path).toList();
+        long idOccurrences = paths.stream().filter("payload.id"::equals).count();
+        assertEquals(1, idOccurrences, "Overlapping field names across union branches must be deduplicated in paths()");
+    }
 }

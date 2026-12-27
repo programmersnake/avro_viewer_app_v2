@@ -1,17 +1,17 @@
 package com.dkostin.avro_viewer.app.ui.component;
 
-import com.dkostin.avro_viewer.app.util.AvroNormalizer;
+import com.dkostin.avro_viewer.app.domain.model.filter.MatchOperation;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
 import com.dkostin.avro_viewer.app.util.PresentationFormatter;
-import javafx.beans.property.ReadOnlyStringWrapper;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableList;
+import javafx.beans.property.SimpleObjectProperty;
 import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
+import javafx.scene.layout.VBox;
 import org.apache.avro.Schema;
-import org.apache.avro.generic.GenericRecord;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,8 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Configures table columns, progressive streaming appends, single-line cell previews,
- * row-index numbering, and context-menu actions.
+ * Configures table columns, progressive streaming appends, bounded single-line cell previews,
+ * type-aware sorting, temporal logical-type tooltips, accurate cell column tracking,
+ * row-index numbering, and context-menu / keyboard actions.
  */
 public class TableViewWindow {
 
@@ -35,6 +36,7 @@ public class TableViewWindow {
     private final RowViewWindow jsonViewer;
     private Schema currentSchema;
     private long rowIndexOffset = 0;
+    private String lastInteractedColumn;
     private CellFilterHandler cellFilterHandler;
 
     public TableViewWindow(TableView<Map<String, Object>> tableView, RowViewWindow jsonViewer) {
@@ -52,6 +54,7 @@ public class TableViewWindow {
      */
     public void prepareForStream(Schema schema, long rowIndexOffset, String placeholderText) {
         this.rowIndexOffset = Math.max(0, rowIndexOffset);
+        this.lastInteractedColumn = null;
         if (schema != null && (currentSchema == null || !currentSchema.equals(schema))) {
             configureColumns(schema);
         } else if (schema == null) {
@@ -71,22 +74,6 @@ public class TableViewWindow {
     public void appendRows(List<Map<String, Object>> batch) {
         if (batch == null || batch.isEmpty()) return;
         tableView.getItems().addAll(batch);
-    }
-
-    public void updateTableData(List<GenericRecord> records, Schema schema) {
-        if (currentSchema == null || !currentSchema.equals(schema)) {
-            configureColumns(schema);
-        }
-        ObservableList<Map<String, Object>> items = recordsToItems(records);
-        tableView.setItems(items);
-    }
-
-    public void updateSearchData(List<Map<String, Object>> normalizedRecords, Schema schema) {
-        this.rowIndexOffset = 0;
-        if (currentSchema == null || !currentSchema.equals(schema)) {
-            configureColumns(schema);
-        }
-        tableView.setItems(FXCollections.observableArrayList(normalizedRecords));
     }
 
     /**
@@ -120,7 +107,7 @@ public class TableViewWindow {
     }
 
     public void setPlaceholderText(String title, String subtitle) {
-        javafx.scene.layout.VBox box = new javafx.scene.layout.VBox();
+        VBox box = new VBox();
         box.getStyleClass().add("empty-state");
         Label titleLabel = new Label(title);
         titleLabel.getStyleClass().add("empty-state-title");
@@ -135,21 +122,64 @@ public class TableViewWindow {
 
     /**
      * Formats a raw cell value into a single-line preview capped at {@link #CELL_PREVIEW_MAX_CHARS}
-     * so wide or multi-line values do not blow up JavaFX TableView row height or text layout.
+     * without materializing oversized nested collections into huge strings.
      */
     public static String formatCellPreview(Object rawValue) {
-        String formatted = PresentationFormatter.formatValue(rawValue);
-        if (formatted.isEmpty()) {
-            return "";
+        return PresentationFormatter.formatPreview(rawValue, CELL_PREVIEW_MAX_CHARS);
+    }
+
+    static int compareCellValues(Object a, Object b) {
+        if (a == b) return 0;
+        if (a == null) return -1;
+        if (b == null) return 1;
+        int rankA = sortRank(a);
+        int rankB = sortRank(b);
+        if (rankA != rankB) {
+            return Integer.compare(rankA, rankB);
         }
-        String singleLine = formatted
-                .replace("\r\n", " ↵ ")
-                .replace("\n", " ↵ ")
-                .replace("\r", " ↵ ");
-        if (singleLine.length() > CELL_PREVIEW_MAX_CHARS) {
-            return singleLine.substring(0, CELL_PREVIEW_MAX_CHARS - 1) + "…";
+        return switch (rankA) {
+            case 1 -> Boolean.compare((Boolean) a, (Boolean) b);
+            case 2 -> compareNumbers((Number) a, (Number) b);
+            default -> formatCellPreview(a).compareTo(formatCellPreview(b));
+        };
+    }
+
+    private static int sortRank(Object value) {
+        if (value instanceof Boolean) return 1;
+        if (value instanceof Number) return 2;
+        return 3;
+    }
+
+    private static int compareNumbers(Number na, Number nb) {
+        int classA = numberSortClass(na);
+        int classB = numberSortClass(nb);
+        if (classA != classB) {
+            return Integer.compare(classA, classB);
         }
-        return singleLine;
+        if (classA != 0) {
+            return 0;
+        }
+        try {
+            return MatchOperation.toBigDecimal(na).compareTo(MatchOperation.toBigDecimal(nb));
+        } catch (NumberFormatException ignored) {
+            return Double.compare(na.doubleValue(), nb.doubleValue());
+        }
+    }
+
+    private static int numberSortClass(Number n) {
+        if (n instanceof Double d) {
+            if (Double.isNaN(d)) return 2;
+            if (d == Double.POSITIVE_INFINITY) return 1;
+            if (d == Double.NEGATIVE_INFINITY) return -1;
+            return 0;
+        }
+        if (n instanceof Float f) {
+            if (Float.isNaN(f)) return 2;
+            if (f == Float.POSITIVE_INFINITY) return 1;
+            if (f == Float.NEGATIVE_INFINITY) return -1;
+            return 0;
+        }
+        return 0;
     }
 
     private TableColumn<Map<String, Object>, String> createIndexColumn() {
@@ -162,6 +192,8 @@ public class TableViewWindow {
         indexCol.setCellFactory(_ -> new TableCell<>() {
             {
                 getStyleClass().add("row-index-cell");
+                setOnMousePressed(_ -> lastInteractedColumn = null);
+                setOnContextMenuRequested(_ -> lastInteractedColumn = null);
             }
 
             @Override
@@ -177,11 +209,41 @@ public class TableViewWindow {
         return indexCol;
     }
 
-    private static TableColumn<Map<String, Object>, String> getMapStringTableColumn(String fieldName) {
-        TableColumn<Map<String, Object>, String> col = new TableColumn<>(fieldName);
-        col.setCellValueFactory(cellData -> new ReadOnlyStringWrapper(
-                formatCellPreview(cellData.getValue().get(fieldName))
-        ));
+    private TableColumn<Map<String, Object>, Object> createFieldColumn(Schema.Field field) {
+        String fieldName = field.name();
+        Schema fieldSchema = field.schema();
+        TableColumn<Map<String, Object>, Object> col = new TableColumn<>(fieldName);
+        col.setCellValueFactory(cellData -> new SimpleObjectProperty<>(cellData.getValue().get(fieldName)));
+        col.setComparator(TableViewWindow::compareCellValues);
+        col.setCellFactory(_ -> new TableCell<>() {
+            private Tooltip temporalTooltip;
+
+            {
+                setOnMousePressed(_ -> lastInteractedColumn = fieldName);
+                setOnContextMenuRequested(_ -> lastInteractedColumn = fieldName);
+            }
+
+            @Override
+            protected void updateItem(Object item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setTooltip(null);
+                    return;
+                }
+                setText(formatCellPreview(item));
+                String hint = PresentationFormatter.formatLogicalTemporal(item, fieldSchema);
+                if (hint != null) {
+                    if (temporalTooltip == null) {
+                        temporalTooltip = new Tooltip();
+                    }
+                    temporalTooltip.setText(hint);
+                    setTooltip(temporalTooltip);
+                } else {
+                    setTooltip(null);
+                }
+            }
+        });
         col.setPrefWidth(Math.max(120, Math.min(260, fieldName.length() * 11.0 + 24)));
         return col;
     }
@@ -252,18 +314,31 @@ public class TableViewWindow {
             return row;
         });
 
+        KeyCodeCombination copyShortcut = new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN);
         tableView.setOnKeyPressed(event -> {
+            if (event.getCode().isNavigationKey()) {
+                lastInteractedColumn = null;
+            }
             if (event.getCode() == KeyCode.ENTER) {
                 Map<String, Object> recordMap = tableView.getSelectionModel().getSelectedItem();
                 if (recordMap != null) {
                     openInspectorForRow(recordMap);
                 }
                 event.consume();
+            } else if (copyShortcut.match(event)) {
+                Map<String, Object> recordMap = tableView.getSelectionModel().getSelectedItem();
+                if (recordMap != null) {
+                    copyToClipboard(JsonSerializer.toJsonSafe(recordMap));
+                    event.consume();
+                }
             }
         });
     }
 
     private String focusedColumnName() {
+        if (lastInteractedColumn != null && !"#".equals(lastInteractedColumn)) {
+            return lastInteractedColumn;
+        }
         TablePosition<?, ?> focusedCell = tableView.getFocusModel().getFocusedCell();
         if (focusedCell != null && focusedCell.getTableColumn() != null) {
             return focusedCell.getTableColumn().getText();
@@ -293,25 +368,8 @@ public class TableViewWindow {
         }
         tableView.getColumns().add(createIndexColumn());
         for (Schema.Field field : schema.getFields()) {
-            tableView.getColumns().add(getMapStringTableColumn(field.name()));
+            tableView.getColumns().add(createFieldColumn(field));
         }
         currentSchema = schema;
-    }
-
-    private ObservableList<Map<String, Object>> recordsToItems(List<GenericRecord> records) {
-        ObservableList<Map<String, Object>> items = FXCollections.observableArrayList();
-        if (currentSchema == null) return items;
-        for (GenericRecord record : records) {
-            items.add(recordToMap(record));
-        }
-        return items;
-    }
-
-    private Map<String, Object> recordToMap(GenericRecord record) {
-        Map<String, Object> rowMap = new LinkedHashMap<>();
-        for (Schema.Field field : currentSchema.getFields()) {
-            rowMap.put(field.name(), AvroNormalizer.normalize(record.get(field.name()), field.schema()));
-        }
-        return rowMap;
     }
 }

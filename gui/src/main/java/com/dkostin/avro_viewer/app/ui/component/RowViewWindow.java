@@ -45,6 +45,7 @@ public class RowViewWindow {
     private String currentFilterQuery = "";
     private Button copyBtn; // Reference needed for feedback animation
     private TextField filterField;
+    private PauseTransition filterDebounce;
 
     // --- Public API ---
 
@@ -81,6 +82,9 @@ public class RowViewWindow {
             if (filterField != null) {
                 filterField.clear();
             }
+            if (filterDebounce != null) {
+                filterDebounce.stop();
+            }
             this.currentFilterQuery = "";
 
             TreeItem<JsonTreeNode> root = buildTree("root", row);
@@ -113,7 +117,9 @@ public class RowViewWindow {
             activeStage.toFront();
 
         } catch (Exception ex) {
-            showError("JSON structure view failed", ex);
+            showError(ownerScene != null ? ownerScene.getWindow() : null,
+                    ownerScene != null ? ownerScene.getStylesheets() : List.of(),
+                    "JSON structure view failed", ex);
         }
     }
 
@@ -121,44 +127,62 @@ public class RowViewWindow {
         if (currentRowCache == null) return;
         this.currentFilterQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
 
-        TreeItem<JsonTreeNode> root = buildTree("root", currentRowCache);
-        if (!currentFilterQuery.isEmpty()) {
-            TreeItem<JsonTreeNode> filteredRoot = filterNode(root, currentFilterQuery);
-            if (filteredRoot == null) {
-                filteredRoot = new TreeItem<>(new JsonTreeNode("No matches", null, JsonTreeNode.NodeType.STRING));
-            }
-            filteredRoot.setExpanded(true);
-            jsonTreeView.setRoot(filteredRoot);
-        } else {
+        if (currentFilterQuery.isEmpty()) {
+            TreeItem<JsonTreeNode> root = buildTree("root", currentRowCache);
             root.setExpanded(true);
             jsonTreeView.setRoot(root);
+            return;
         }
+
+        TreeItem<JsonTreeNode> filteredRoot = buildFilteredTree("root", currentRowCache, currentFilterQuery);
+        if (filteredRoot == null) {
+            filteredRoot = new TreeItem<>(new JsonTreeNode("No matches", null, JsonTreeNode.NodeType.STRING));
+        }
+        filteredRoot.setExpanded(true);
+        jsonTreeView.setRoot(filteredRoot);
     }
 
-    private TreeItem<JsonTreeNode> filterNode(TreeItem<JsonTreeNode> node, String query) {
-        JsonTreeNode value = node.getValue();
-        boolean matchesSelf = false;
-        if (value != null) {
-            String key = value.key() != null ? value.key().toLowerCase(Locale.ROOT) : "";
-            String valStr = value.value() != null ? String.valueOf(value.value()).toLowerCase(Locale.ROOT) : "";
-            matchesSelf = key.contains(query) || valStr.contains(query);
-        }
+    private TreeItem<JsonTreeNode> buildFilteredTree(String key, Object data, String query) {
+        boolean matchesKey = key != null && key.toLowerCase(Locale.ROOT).contains(query);
 
-        List<TreeItem<JsonTreeNode>> matchingChildren = new java.util.ArrayList<>();
-        for (TreeItem<JsonTreeNode> child : node.getChildren()) {
-            TreeItem<JsonTreeNode> filteredChild = filterNode(child, query);
-            if (filteredChild != null) {
-                matchingChildren.add(filteredChild);
+        if (data instanceof Map<?, ?> map) {
+            List<TreeItem<JsonTreeNode>> matchingChildren = new java.util.ArrayList<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                TreeItem<JsonTreeNode> child = buildFilteredTree(String.valueOf(entry.getKey()), entry.getValue(), query);
+                if (child != null) {
+                    matchingChildren.add(child);
+                }
             }
+            if (!matchesKey && matchingChildren.isEmpty()) {
+                return null;
+            }
+            TreeItem<JsonTreeNode> item = getJsonTreeNodeTreeItem(key, data);
+            item.getChildren().addAll(matchingChildren);
+            item.setExpanded(true);
+            return item;
         }
 
-        if (matchesSelf || !matchingChildren.isEmpty()) {
-            TreeItem<JsonTreeNode> copy = new TreeItem<>(value);
-            copy.getChildren().addAll(matchingChildren);
-            copy.setExpanded(true);
-            return copy;
+        if (data instanceof List<?> list) {
+            List<TreeItem<JsonTreeNode>> matchingChildren = new java.util.ArrayList<>();
+            for (int i = 0; i < list.size(); i++) {
+                TreeItem<JsonTreeNode> child = buildFilteredTree("[" + i + "]", list.get(i), query);
+                if (child != null) {
+                    matchingChildren.add(child);
+                }
+            }
+            if (!matchesKey && matchingChildren.isEmpty()) {
+                return null;
+            }
+            TreeItem<JsonTreeNode> item = getJsonTreeNodeTreeItem(key, data);
+            item.getChildren().addAll(matchingChildren);
+            item.setExpanded(true);
+            return item;
         }
 
+        String valStr = data == null ? "null" : String.valueOf(data).toLowerCase(Locale.ROOT);
+        if (matchesKey || valStr.contains(query)) {
+            return getJsonTreeNodeTreeItem(key, data);
+        }
         return null;
     }
 
@@ -171,11 +195,26 @@ public class RowViewWindow {
     }
 
     public void closeIfOpen() {
+        if (filterDebounce != null) {
+            filterDebounce.stop();
+        }
         if (jsonStage != null && jsonStage.isShowing()) {
             jsonStage.close();
         }
         currentRowCache = null;
         rawJsonCache = null;
+    }
+
+    Scene getScene() {
+        return jsonStage != null ? jsonStage.getScene() : null;
+    }
+
+    TreeView<JsonTreeNode> getTreeView() {
+        return jsonTreeView;
+    }
+
+    TextField getFilterField() {
+        return filterField;
     }
 
     private Stage initStage(Scene ownerScene) {
@@ -189,6 +228,12 @@ public class RowViewWindow {
         newStage.setTitle("Record Inspector");
         newStage.initOwner(ownerScene.getWindow());
         newStage.initModality(javafx.stage.Modality.NONE);
+
+        newStage.setOnHidden(_ -> {
+            if (filterDebounce != null) {
+                filterDebounce.stop();
+            }
+        });
 
         createScene(newStage, rootLayout, ownerScene);
         return newStage;
@@ -222,8 +267,10 @@ public class RowViewWindow {
 
         filterField = new TextField();
         filterField.setPromptText("Filter...");
-        filterField.setPrefWidth(140);
-        filterField.textProperty().addListener((_, _, newVal) -> applyFilter(newVal));
+        filterField.setPrefWidth(160);
+        filterDebounce = new PauseTransition(Duration.millis(120));
+        filterDebounce.setOnFinished(_ -> applyFilter(filterField.getText()));
+        filterField.textProperty().addListener((_, _, _) -> filterDebounce.playFromStart());
 
         ToolBar toolBar = new ToolBar(
                 copyBtn, 
@@ -253,6 +300,11 @@ public class RowViewWindow {
 
         // Keyboard Shortcuts
         setupAccelerators(scene);
+        scene.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ESCAPE) {
+                targetStage.close();
+            }
+        });
 
         targetStage.setScene(scene);
     }

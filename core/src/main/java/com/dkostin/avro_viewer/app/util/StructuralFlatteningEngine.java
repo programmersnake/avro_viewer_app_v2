@@ -4,12 +4,14 @@ import com.dkostin.avro_viewer.app.config.FlatteningConfig;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 
+import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Pure, stateless engine that traverses JSON structures to convert hierarchical values
- * into flat key-value pairs suitable for CSV columns.
+ * Pure, stateless engine that traverses JSON or normalized Java structures to convert
+ * hierarchical values into flat key-value pairs suitable for CSV columns.
  */
 @Slf4j
 public final class StructuralFlatteningEngine {
@@ -20,10 +22,6 @@ public final class StructuralFlatteningEngine {
 
     /**
      * Entry point to flatten a {@link JsonNode} according to the provided config.
-     *
-     * @param node   Root JSON node to flatten.
-     * @param config Flattening options.
-     * @return A flat Map mapping column path coordinates to string values.
      */
     public static Map<String, String> flatten(JsonNode node, FlatteningConfig config) {
         Map<String, String> flatRow = new LinkedHashMap<>();
@@ -32,7 +30,6 @@ public final class StructuralFlatteningEngine {
         }
 
         if (!config.deepFlattening()) {
-            // Isolate Objects Mode: Only root-level keys are columns.
             if (node.isObject()) {
                 for (Map.Entry<String, JsonNode> entry : node.properties()) {
                     String key = entry.getKey();
@@ -40,19 +37,15 @@ public final class StructuralFlatteningEngine {
                     if (val.isNull()) {
                         putWithCollision(flatRow, key, "");
                     } else if (val.isValueNode()) {
-                        String text = valueNodeToString(val);
-                        putWithCollision(flatRow, key, text);
+                        putWithCollision(flatRow, key, valueNodeToString(val));
                     } else {
-                        // Serialize nested complex structure as JSON inline
                         putWithCollision(flatRow, key, val.toString());
                     }
                 }
             } else {
-                // Fallback for non-object root
                 putWithCollision(flatRow, "value", node.toString());
             }
         } else {
-            // Deep Flattening Mode: Recursive DFS traversal.
             flattenDeep("", node, flatRow, config.indexBasedSuffixing());
         }
 
@@ -60,8 +53,34 @@ public final class StructuralFlatteningEngine {
     }
 
     /**
-     * Recursive DFS traversal for deep flattening.
+     * Direct flattening entry point for already-normalized Java {@link Map} rows,
+     * eliminating intermediate JSON serialization and {@link JsonNode} reparsing.
      */
+    public static Map<String, String> flattenMap(Map<String, Object> root, FlatteningConfig config) {
+        Map<String, String> flatRow = new LinkedHashMap<>();
+        if (root == null || root.isEmpty()) {
+            return flatRow;
+        }
+
+        if (!config.deepFlattening()) {
+            for (Map.Entry<String, Object> entry : root.entrySet()) {
+                String key = entry.getKey();
+                Object val = entry.getValue();
+                if (val == null) {
+                    putWithCollision(flatRow, key, "");
+                } else if (val instanceof Map<?, ?> || val instanceof Collection<?>) {
+                    putWithCollision(flatRow, key, JsonSerializer.toCompactJson(val));
+                } else {
+                    putWithCollision(flatRow, key, scalarToString(val));
+                }
+            }
+        } else {
+            flattenMapDeep("", root, flatRow, config.indexBasedSuffixing());
+        }
+
+        return flatRow;
+    }
+
     private static void flattenDeep(String currentPath, JsonNode node, Map<String, String> flatRow, boolean indexBasedSuffixing) {
         if (node == null || node.isMissingNode() || node.isNull()) {
             if (!currentPath.isEmpty()) {
@@ -82,12 +101,40 @@ public final class StructuralFlatteningEngine {
                     flattenDeep(nextPath, node.get(i), flatRow, indexBasedSuffixing);
                 }
             } else {
-                // Serialize array container node immediately to compact JSON
                 putWithCollision(flatRow, currentPath, node.toString());
             }
         } else if (node.isValueNode()) {
-            String text = valueNodeToString(node);
-            putWithCollision(flatRow, currentPath, text);
+            putWithCollision(flatRow, currentPath, valueNodeToString(node));
+        }
+    }
+
+    private static void flattenMapDeep(String currentPath, Object node, Map<String, String> flatRow, boolean indexBasedSuffixing) {
+        if (node == null) {
+            if (!currentPath.isEmpty()) {
+                putWithCollision(flatRow, currentPath, "");
+            }
+            return;
+        }
+
+        if (node instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                String nextPath = currentPath.isEmpty() ? key : currentPath + "." + key;
+                flattenMapDeep(nextPath, entry.getValue(), flatRow, indexBasedSuffixing);
+            }
+        } else if (node instanceof Collection<?> coll) {
+            if (indexBasedSuffixing) {
+                int i = 0;
+                for (Object item : coll) {
+                    String nextPath = currentPath.isEmpty() ? String.valueOf(i) : currentPath + "." + i;
+                    flattenMapDeep(nextPath, item, flatRow, indexBasedSuffixing);
+                    i++;
+                }
+            } else {
+                putWithCollision(flatRow, currentPath, JsonSerializer.toCompactJson(coll));
+            }
+        } else {
+            putWithCollision(flatRow, currentPath, scalarToString(node));
         }
     }
 
@@ -101,9 +148,22 @@ public final class StructuralFlatteningEngine {
         return node.toString();
     }
 
-    /**
-     * Inserts keys into the flat map, resolving name collisions by appending dynamic numeric suffixes.
-     */
+    private static String scalarToString(Object val) {
+        if (val instanceof BigDecimal bd) {
+            return bd.stripTrailingZeros().toPlainString();
+        }
+        if (val instanceof Double d) {
+            return Double.isFinite(d) ? BigDecimal.valueOf(d).stripTrailingZeros().toPlainString() : Double.toString(d);
+        }
+        if (val instanceof Float f) {
+            return Float.isFinite(f) ? new BigDecimal(Float.toString(f)).stripTrailingZeros().toPlainString() : Float.toString(f);
+        }
+        if (val instanceof String s) {
+            return s;
+        }
+        return String.valueOf(val);
+    }
+
     private static void putWithCollision(Map<String, String> flatRow, String baseKey, String value) {
         if (!flatRow.containsKey(baseKey)) {
             flatRow.put(baseKey, value);

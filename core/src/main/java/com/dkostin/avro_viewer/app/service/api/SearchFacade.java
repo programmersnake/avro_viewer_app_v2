@@ -32,6 +32,14 @@ public interface SearchFacade {
         return executeSearch(request, control);
     }
 
+    default SearchResult executeSearchStreaming(SearchRequest request,
+                                                long startRecord,
+                                                Consumer<Schema> onSchema,
+                                                Consumer<List<Map<String, Object>>> onBatch,
+                                                SearchControl control) throws Exception {
+        return executeSearchStreaming(request, onSchema, onBatch, control);
+    }
+
     default SearchResult executeSearch(SearchRequest request) throws Exception {
         return executeSearch(request, SearchControl.noop());
     }

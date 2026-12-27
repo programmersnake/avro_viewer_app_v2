@@ -4,6 +4,7 @@ import com.dkostin.avro_viewer.app.config.FilterPathValidator;
 import com.dkostin.avro_viewer.app.config.FilterPredicateFactory;
 import com.dkostin.avro_viewer.app.domain.model.InvalidFilterException;
 import com.dkostin.avro_viewer.app.domain.model.fileinfo.AvroFileInfo;
+import com.dkostin.avro_viewer.app.domain.model.fileinfo.NodeKind;
 import com.dkostin.avro_viewer.app.domain.model.fileinfo.SchemaNode;
 import com.dkostin.avro_viewer.app.domain.model.filter.FilterGroup;
 import com.dkostin.avro_viewer.app.domain.model.filter.MatchOperation;
@@ -22,6 +23,7 @@ import org.apache.avro.generic.GenericDatumReader;
 import org.apache.avro.generic.GenericRecord;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.*;
@@ -31,6 +33,7 @@ import java.util.function.Predicate;
 public class AnalyticsServiceImpl implements AnalyticsService {
 
     private static final int MAX_DISTINCT_CAP = 10_000;
+    private static final int MAX_DISTINCT_TRACKED = 100_000;
 
     private final AvroFileService fileService;
     private final FilterPredicateFactory predicateFactory;
@@ -106,12 +109,16 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             for (String path : fieldsToAnalyze) {
                 SchemaNode node = nodeByPath.get(path);
                 String type = node != null ? node.typeDisplay() : "";
-                accumulators.put(path, new FieldAccumulator(path, type));
+                boolean isExplicitArray = isExplicitNonFanOutArray(path, nodeByPath);
+                accumulators.put(path, new FieldAccumulator(path, type, isExplicitArray));
             }
 
             long scanned = 0;
             GenericRecord rec = null;
             while (reader.hasNext()) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Stats scan interrupted");
+                }
                 if (limitScan > 0 && scanned >= limitScan) {
                     break;
                 }
@@ -135,6 +142,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public DistinctReport distinct(Path file, String fieldPath, List<FilterGroup> groups, int topN) throws Exception {
+        return distinct(file, fieldPath, groups, topN, MAX_DISTINCT_TRACKED);
+    }
+
+    DistinctReport distinct(Path file, String fieldPath, List<FilterGroup> groups, int topN, int maxDistinctTracked) throws Exception {
         Objects.requireNonNull(file, "file");
         if (fieldPath == null || fieldPath.isBlank()) {
             throw new IllegalArgumentException("fieldPath cannot be blank");
@@ -157,13 +168,19 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
             Predicate<GenericRecord> predicate = predicateFactory.compile(groups);
             Map<Object, Long> counts = new LinkedHashMap<>();
+            Map<String, SchemaNode> nodesByPath = mapPaths(schema);
+            boolean isExplicitArray = isExplicitNonFanOutArray(trimmedPath, nodesByPath);
 
             long scanned = 0;
             long matched = 0;
             long nonNullValues = 0;
+            boolean distinctCapped = false;
 
             GenericRecord rec = null;
             while (reader.hasNext()) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Distinct scan interrupted");
+                }
                 rec = reader.next(rec);
                 scanned++;
                 if (!predicate.test(rec)) {
@@ -174,19 +191,23 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 AvroPathResolver.ResolvedNode resolved = AvroPathResolver.resolveSegments(rec, schema, segments, 0);
                 Object normalized = AvroNormalizer.normalize(resolved.value(), resolved.schema());
                 if (normalized == null) {
-                    counts.merge(NullSentinel.INSTANCE, 1L, Long::sum);
-                } else if (normalized instanceof Collection<?> coll && !(resolved.schema() != null && resolved.schema().getType() == Schema.Type.ARRAY)) {
-                    for (Object item : coll) {
-                        if (item == null) {
-                            counts.merge(NullSentinel.INSTANCE, 1L, Long::sum);
-                        } else {
-                            nonNullValues++;
-                            counts.merge(canonicalKey(item), 1L, Long::sum);
+                    distinctCapped |= recordDistinctCount(counts, NullSentinel.INSTANCE, maxDistinctTracked);
+                } else if (normalized instanceof Collection<?> coll && !isExplicitArray) {
+                    if (coll.isEmpty()) {
+                        distinctCapped |= recordDistinctCount(counts, NullSentinel.INSTANCE, maxDistinctTracked);
+                    } else {
+                        for (Object item : coll) {
+                            if (item == null) {
+                                distinctCapped |= recordDistinctCount(counts, NullSentinel.INSTANCE, maxDistinctTracked);
+                            } else {
+                                nonNullValues++;
+                                distinctCapped |= recordDistinctCount(counts, canonicalKey(item), maxDistinctTracked);
+                            }
                         }
                     }
                 } else {
                     nonNullValues++;
-                    counts.merge(canonicalKey(normalized), 1L, Long::sum);
+                    distinctCapped |= recordDistinctCount(counts, canonicalKey(normalized), maxDistinctTracked);
                 }
             }
 
@@ -209,6 +230,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                     matched,
                     nonNullValues,
                     counts.size(),
+                    distinctCapped,
                     sorted
             );
         }
@@ -277,6 +299,22 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         return map;
     }
 
+    private static boolean isExplicitNonFanOutArray(String path, Map<String, SchemaNode> nodeByPath) {
+        SchemaNode node = nodeByPath.get(path);
+        if (node == null || node.kind() != NodeKind.ARRAY) {
+            return false;
+        }
+        int dot = path.indexOf('.');
+        while (dot > 0) {
+            SchemaNode ancestor = nodeByPath.get(path.substring(0, dot));
+            if (ancestor != null && ancestor.kind() == NodeKind.ARRAY) {
+                return false;
+            }
+            dot = path.indexOf('.', dot + 1);
+        }
+        return true;
+    }
+
     private static Object canonicalKey(Object value) {
         if (value instanceof BigDecimal bd) {
             return bd.stripTrailingZeros();
@@ -298,10 +336,24 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         INSTANCE
     }
 
+    private static boolean recordDistinctCount(Map<Object, Long> counts, Object key, int maxTracked) {
+        Long existing = counts.get(key);
+        if (existing != null) {
+            counts.put(key, existing + 1L);
+            return false;
+        }
+        if (counts.size() < maxTracked) {
+            counts.put(key, 1L);
+            return false;
+        }
+        return true;
+    }
+
     private static final class FieldAccumulator {
         final String path;
         final String type;
         final String[] segments;
+        final boolean isExplicitArray;
         long nonNull = 0;
         long nulls = 0;
         final Set<Object> distinct = new HashSet<>();
@@ -309,13 +361,32 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         Object minVal = null;
         Object maxVal = null;
 
-        FieldAccumulator(String path, String type) {
+        FieldAccumulator(String path, String type, boolean isExplicitArray) {
             this.path = path;
             this.type = type;
             this.segments = path.split("\\.");
+            this.isExplicitArray = isExplicitArray;
         }
 
         void record(Object val) {
+            if (val == null) {
+                nulls++;
+                return;
+            }
+            if (val instanceof Collection<?> coll && !isExplicitArray) {
+                if (coll.isEmpty()) {
+                    nulls++;
+                    return;
+                }
+                for (Object item : coll) {
+                    recordItem(item);
+                }
+                return;
+            }
+            recordItem(val);
+        }
+
+        private void recordItem(Object val) {
             if (val == null) {
                 nulls++;
                 return;

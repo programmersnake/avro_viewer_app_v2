@@ -10,13 +10,23 @@ import com.dkostin.avro_viewer.app.domain.model.filter.FilterOption;
 import com.dkostin.avro_viewer.app.domain.model.filter.MatchOperation;
 import com.dkostin.avro_viewer.app.service.api.AvroFileService;
 import com.dkostin.avro_viewer.app.service.api.ExportService;
+import org.apache.avro.LogicalTypes;
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaBuilder;
+import org.apache.avro.file.DataFileWriter;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericDatumWriter;
+import org.apache.avro.generic.GenericRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -312,6 +322,95 @@ class ViewerServiceImplTest {
 
         assertEquals(List.of("name", "age"), fakeExportService.lastSelectedColumns);
         assertEquals(100L, fakeExportService.lastKnownTotal);
+    }
+
+    @Test
+    void testDeepStaticSchemaResolvesFixedLeafColumnsForSinglePass() throws Exception {
+        Schema metaSchema = SchemaBuilder.record("Meta").fields()
+                .requiredString("env")
+                .optionalString("zone")
+                .endRecord();
+        Schema nestedSchema = SchemaBuilder.record("StaticNested").fields()
+                .requiredString("id")
+                .name("meta").type(metaSchema).noDefault()
+                .endRecord();
+
+        Path file1 = Path.of("static.avro");
+        fakeFileService.nextPageResult = new Page(nestedSchema, List.of(), true);
+        fakeFileService.knownRecordCountResult = OptionalLong.of(50);
+        viewerService.openFile(file1);
+
+        ExportSnapshot snapshot = viewerService.captureExportSnapshot(List.of());
+        viewerService.exportToCsvStreaming(Path.of("out.csv"), snapshot, ExportScope.ALL_MATCHING,
+                new FlatteningConfig(true, true), ',', null, null);
+
+        assertEquals(List.of("id", "meta.env", "meta.zone"), fakeExportService.lastSelectedColumns);
+    }
+
+    @Test
+    void testStaticCsvExportPreservesBytesFixedAndDecimals(@TempDir Path tempDir) throws Exception {
+        Schema fixed4 = SchemaBuilder.fixed("Tag4").size(4);
+        Schema decimalBytes = LogicalTypes.decimal(10, 2).addToSchema(Schema.create(Schema.Type.BYTES));
+        Schema decimalFixed = LogicalTypes.decimal(10, 2).addToSchema(SchemaBuilder.fixed("DecFixed").size(8));
+        Schema schema = SchemaBuilder.record("BinaryRecord").fields()
+                .requiredString("id")
+                .requiredBytes("payload")
+                .optionalBytes("optPayload")
+                .name("tag").type(fixed4).noDefault()
+                .name("price").type(decimalBytes).noDefault()
+                .name("fixedPrice").type(decimalFixed).noDefault()
+                .endRecord();
+
+        byte[] payloadBytes = new byte[]{1, 2, 3, 4};
+        byte[] optBytes = new byte[]{9, 8};
+        byte[] tagBytes = new byte[]{10, 20, 30, 40};
+        byte[] priceBytes = new BigDecimal("12.34").unscaledValue().toByteArray();
+        byte[] fixedDecRaw = new BigDecimal("56.78").unscaledValue().toByteArray();
+        byte[] fixedDecBytes = new byte[8];
+        System.arraycopy(fixedDecRaw, 0, fixedDecBytes, 8 - fixedDecRaw.length, fixedDecRaw.length);
+
+        Path avroFile = tempDir.resolve("binary.avro");
+        try (DataFileWriter<GenericRecord> writer = new DataFileWriter<>(new GenericDatumWriter<>(schema))) {
+            writer.create(schema, avroFile.toFile());
+            GenericRecord rec = new GenericData.Record(schema);
+            rec.put("id", "r1");
+            rec.put("payload", ByteBuffer.wrap(payloadBytes));
+            rec.put("optPayload", ByteBuffer.wrap(optBytes));
+            rec.put("tag", new GenericData.Fixed(fixed4, tagBytes));
+            rec.put("price", ByteBuffer.wrap(priceBytes));
+            rec.put("fixedPrice", new GenericData.Fixed(decimalFixed, fixedDecBytes));
+            writer.append(rec);
+        }
+
+        FilterPredicateFactory pf = new FilterPredicateFactory();
+        AvroFileServiceImpl realFiles = new AvroFileServiceImpl(pf);
+        ExportServiceImpl realExport = new ExportServiceImpl();
+        ViewerServiceImpl realViewer = new ViewerServiceImpl(realFiles, realExport, pf);
+        realViewer.openFile(avroFile);
+
+        ExportSnapshot snapshot = realViewer.captureExportSnapshot(List.of());
+        Path outCsv = tempDir.resolve("binary.csv");
+        long written = realViewer.exportToCsvStreaming(
+                outCsv, snapshot, ExportScope.ALL_MATCHING,
+                new FlatteningConfig(true, true), ',', null, null
+        );
+        assertEquals(1L, written);
+
+        List<String> lines = Files.readAllLines(outCsv);
+        assertEquals(2, lines.size());
+        assertEquals(
+                "id,payload.__bytes_b64__,optPayload.__bytes_b64__,tag.__bytes_b64__,price,fixedPrice",
+                lines.get(0)
+        );
+        String expectedRow = String.join(",",
+                "r1",
+                Base64.getEncoder().encodeToString(payloadBytes),
+                Base64.getEncoder().encodeToString(optBytes),
+                Base64.getEncoder().encodeToString(tagBytes),
+                "12.34",
+                "56.78"
+        );
+        assertEquals(expectedRow, lines.get(1));
     }
 
     private static class FakeAvroFileService implements AvroFileService {

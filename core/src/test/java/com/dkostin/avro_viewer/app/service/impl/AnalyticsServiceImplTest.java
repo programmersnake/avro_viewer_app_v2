@@ -120,6 +120,94 @@ class AnalyticsServiceImplTest {
         assertTrue(diff.schemaDiffs().stream().anyMatch(d -> d.path().equals("metric") && d.changeKind().equals("CHANGED")));
     }
 
+    @Test
+    void statsAndDistinctUnwrapArrayFanOutDecimals(@TempDir Path tempDir) throws Exception {
+        Schema decSchema = org.apache.avro.LogicalTypes.decimal(10, 2).addToSchema(Schema.create(Schema.Type.BYTES));
+        Schema lineSchema = SchemaBuilder.record("Line").fields()
+                .name("amount").type(decSchema).noDefault()
+                .endRecord();
+        Schema orderSchema = SchemaBuilder.record("Order").fields()
+                .name("lines").type().array().items(lineSchema).noDefault()
+                .endRecord();
+
+        Path file = tempDir.resolve("orders.avro");
+        try (DataFileWriter<GenericRecord> writer = new DataFileWriter<>(new GenericDatumWriter<>(orderSchema))) {
+            writer.create(orderSchema, file.toFile());
+            GenericRecord l1 = new GenericData.Record(lineSchema);
+            l1.put("amount", java.nio.ByteBuffer.wrap(new java.math.BigDecimal("10.00").unscaledValue().toByteArray()));
+            GenericRecord l2 = new GenericData.Record(lineSchema);
+            l2.put("amount", java.nio.ByteBuffer.wrap(new java.math.BigDecimal("25.50").unscaledValue().toByteArray()));
+            GenericRecord order = new GenericData.Record(orderSchema);
+            order.put("lines", List.of(l1, l2));
+            writer.append(order);
+        }
+
+        AnalyticsService.StatsReport stats = analytics.stats(file, List.of("lines.amount"), 0);
+        AnalyticsService.FieldStats amountStats = stats.fields().getFirst();
+        assertEquals(2, amountStats.nonNullCount());
+        assertEquals(2, amountStats.distinctCount());
+        assertEquals("10", amountStats.min());
+        assertEquals("25.5", amountStats.max());
+
+        AnalyticsService.DistinctReport distinct = analytics.distinct(file, "lines.amount", List.of(), 10);
+        assertEquals(2, distinct.nonNullValues());
+        assertEquals(2, distinct.distinctTotal());
+        assertTrue(!distinct.distinctCapped());
+    }
+
+    @Test
+    void statsAndDistinctUnwrapNullableArrayInsideArrayDecimals(@TempDir Path tempDir) throws Exception {
+        Schema decSchema = org.apache.avro.LogicalTypes.decimal(10, 2).addToSchema(Schema.create(Schema.Type.BYTES));
+        Schema nullableDecArray = SchemaBuilder.unionOf()
+                .nullType()
+                .and().array().items(decSchema)
+                .endUnion();
+        Schema orderSchema = SchemaBuilder.record("NullableOrder").fields()
+                .name("prices").type(nullableDecArray).noDefault()
+                .endRecord();
+        Schema rootSchema = SchemaBuilder.record("NullableOrdersRoot").fields()
+                .name("orders").type().array().items(orderSchema).noDefault()
+                .endRecord();
+
+        Path file = tempDir.resolve("nullable_orders.avro");
+        try (DataFileWriter<GenericRecord> writer = new DataFileWriter<>(new GenericDatumWriter<>(rootSchema))) {
+            writer.create(rootSchema, file.toFile());
+            GenericRecord oNull = new GenericData.Record(orderSchema);
+            oNull.put("prices", null);
+            GenericRecord oPrices = new GenericData.Record(orderSchema);
+            oPrices.put("prices", List.of(
+                    java.nio.ByteBuffer.wrap(new java.math.BigDecimal("10.00").unscaledValue().toByteArray()),
+                    java.nio.ByteBuffer.wrap(new java.math.BigDecimal("25.50").unscaledValue().toByteArray())
+            ));
+            GenericRecord root = new GenericData.Record(rootSchema);
+            root.put("orders", List.of(oNull, oPrices));
+            writer.append(root);
+        }
+
+        AnalyticsService.StatsReport stats = analytics.stats(file, List.of("orders.prices"), 0);
+        AnalyticsService.FieldStats priceStats = stats.fields().getFirst();
+        assertEquals(2, priceStats.nonNullCount());
+        assertEquals(2, priceStats.distinctCount());
+        assertEquals("10", priceStats.min());
+        assertEquals("25.5", priceStats.max());
+
+        AnalyticsService.DistinctReport distinct = analytics.distinct(file, "orders.prices", List.of(), 10);
+        assertEquals(2, distinct.nonNullValues());
+        assertEquals(2, distinct.distinctTotal());
+        assertTrue(!distinct.distinctCapped());
+        assertTrue(distinct.topValues().stream().allMatch(dv -> dv.value() instanceof java.math.BigDecimal));
+    }
+
+    @Test
+    void distinctSetsCappedFlagWhenUniqueValuesExceedLimit(@TempDir Path tempDir) throws Exception {
+        Path file = writeSampleFile(tempDir.resolve("capped.avro"), schemaV1, 10);
+
+        AnalyticsService.DistinctReport report = analytics.distinct(file, "seq", List.of(), 10, 3);
+        assertEquals(3, report.distinctTotal());
+        assertTrue(report.distinctCapped());
+        assertEquals(3, report.topValues().size());
+    }
+
     private static Path writeSampleFile(Path file, Schema schema, int count) throws IOException {
         try (DataFileWriter<GenericRecord> writer = new DataFileWriter<>(new GenericDatumWriter<>(schema))) {
             writer.create(schema, file.toFile());

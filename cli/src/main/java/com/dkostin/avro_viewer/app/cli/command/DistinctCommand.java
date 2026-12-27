@@ -66,6 +66,7 @@ public final class DistinctCommand {
             payload.put("matchedRecords", report.matchedRecords());
             payload.put("nonNullValues", report.nonNullValues());
             payload.put("distinctTotal", report.distinctTotal());
+            payload.put("distinctCapped", report.distinctCapped());
             payload.put("values", report.topValues());
             out.println(JsonSerializer.toJsonSafe(payload));
         } else {
@@ -76,6 +77,9 @@ public final class DistinctCommand {
                 rows.add(List.of(valStr, String.valueOf(dv.count()), dv.percentage() + "%"));
             }
             CliOutput.printTable(headers, rows, out);
+            if (report.distinctCapped()) {
+                err.println("Note: distinct values capped at " + report.distinctTotal() + "; counts may be incomplete.");
+            }
         }
         return 0;
     }

@@ -91,4 +91,24 @@ class AvroNormalizerTest {
         Map<String, Object> poly = (Map<String, Object>) map.get("poly");
         assertEquals("helloB", poly.get("bField"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testNormalizeLargeBinaryPayloadIsLossless() {
+        byte[] payload = new byte[2048];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) (i & 0xFF);
+        }
+        Schema schema = SchemaBuilder.record("BlobRecord").fields()
+                .requiredBytes("payload")
+                .endRecord();
+        GenericRecord rec = new GenericData.Record(schema);
+        rec.put("payload", java.nio.ByteBuffer.wrap(payload));
+
+        Map<String, Object> normalized = (Map<String, Object>) AvroNormalizer.normalize(rec, schema);
+        Map<String, Object> wrapped = (Map<String, Object>) normalized.get("payload");
+        String b64 = (String) wrapped.get("__bytes_b64__");
+        byte[] decoded = java.util.Base64.getDecoder().decode(b64);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(payload, decoded);
+    }
 }

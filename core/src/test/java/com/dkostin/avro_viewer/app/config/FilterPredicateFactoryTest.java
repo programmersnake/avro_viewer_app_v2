@@ -548,4 +548,97 @@ class FilterPredicateFactoryTest {
         ));
         assertTrue(factory.compile(List.of(g)).test(root));
     }
+
+    @Test
+    void testDecimalInsideArrayOfRecordsAndOutOfBoundsNumericIndex() {
+        Schema decSchema = LogicalTypes.decimal(10, 2).addToSchema(Schema.create(Schema.Type.BYTES));
+        Schema lineSchema = SchemaBuilder.record("OrderLine").fields()
+                .name("price").type(decSchema).noDefault()
+                .name("tags").type().map().values().stringType().noDefault()
+                .endRecord();
+        Schema orderSchema = SchemaBuilder.record("Order").fields()
+                .name("lines").type().array().items(lineSchema).noDefault()
+                .endRecord();
+
+        GenericRecord line0 = new GenericData.Record(lineSchema);
+        line0.put("price", ByteBuffer.wrap(new BigDecimal("12.50").unscaledValue().toByteArray()));
+        line0.put("tags", Map.of("5", "decoy"));
+
+        GenericRecord line1 = new GenericData.Record(lineSchema);
+        line1.put("price", ByteBuffer.wrap(new BigDecimal("49.99").unscaledValue().toByteArray()));
+        line1.put("tags", Map.of("5", "decoy"));
+
+        GenericRecord order = new GenericData.Record(orderSchema);
+        order.put("lines", new GenericData.Array<>(orderSchema.getField("lines").schema(), List.of(line0, line1)));
+
+        FilterGroup gtGroup = new FilterGroup(List.of(
+                new FilterCriterion(FilterOption.ofField("lines.price"), MatchOperation.GREATER_THAN, "40.00")
+        ));
+        assertTrue(factory.compile(List.of(gtGroup)).test(order),
+                "Unindexed array fan-out must preserve LogicalTypes.Decimal schema");
+
+        FilterGroup oobGroup = new FilterGroup(List.of(
+                new FilterCriterion(FilterOption.ofField("lines.5.price"), MatchOperation.GREATER_THAN, "0")
+        ));
+        assertFalse(factory.compile(List.of(oobGroup)).test(order),
+                "Out-of-bounds numeric index must return null/false instead of falling through to fan-out");
+
+        FilterGroup oobMapGroup = new FilterGroup(List.of(
+                new FilterCriterion(FilterOption.ofField("lines.tags.5"), MatchOperation.EQUALS, "decoy")
+        ));
+        assertTrue(factory.compile(List.of(oobMapGroup)).test(order),
+                "Non-numeric segment fans out into array elements' maps");
+
+        // Out-of-bounds index on list of maps with key "5" must NOT match the map key
+        Schema listOfMapsSchema = SchemaBuilder.record("Matrix").fields()
+                .name("rows").type().array().items().map().values().stringType().noDefault()
+                .endRecord();
+        GenericRecord matrix = new GenericData.Record(listOfMapsSchema);
+        matrix.put("rows", List.of(Map.of("5", "decoy")));
+        FilterGroup oobListMap = new FilterGroup(List.of(
+                new FilterCriterion(FilterOption.ofField("rows.5"), MatchOperation.EQUALS, "decoy")
+        ));
+        assertFalse(factory.compile(List.of(oobListMap)).test(matrix),
+                "Out-of-bounds numeric index on list of maps must NOT fall through to map key lookup");
+    }
+
+    @Test
+    void testNullableArrayInsideArrayFanOutPreservesDecimalSchema() {
+        Schema decSchema = LogicalTypes.decimal(10, 2).addToSchema(Schema.create(Schema.Type.BYTES));
+        Schema nullableDecArray = SchemaBuilder.unionOf()
+                .nullType()
+                .and().array().items(decSchema)
+                .endUnion();
+        Schema orderSchema = SchemaBuilder.record("OrderItem").fields()
+                .name("prices").type(nullableDecArray).noDefault()
+                .endRecord();
+        Schema rootSchema = SchemaBuilder.record("CustomerOrders").fields()
+                .name("orders").type().array().items(orderSchema).noDefault()
+                .endRecord();
+
+        GenericRecord emptyOrder = new GenericData.Record(orderSchema);
+        emptyOrder.put("prices", null);
+
+        GenericRecord pricedOrder = new GenericData.Record(orderSchema);
+        pricedOrder.put("prices", List.of(
+                ByteBuffer.wrap(new BigDecimal("25.50").unscaledValue().toByteArray())
+        ));
+
+        GenericRecord matchingCustomer = new GenericData.Record(rootSchema);
+        matchingCustomer.put("orders", List.of(emptyOrder, pricedOrder));
+
+        GenericRecord lowOrder = new GenericData.Record(orderSchema);
+        lowOrder.put("prices", List.of(
+                ByteBuffer.wrap(new BigDecimal("5.00").unscaledValue().toByteArray())
+        ));
+        GenericRecord nonMatchingCustomer = new GenericData.Record(rootSchema);
+        nonMatchingCustomer.put("orders", List.of(emptyOrder, lowOrder));
+
+        Predicate<GenericRecord> gtTen = factory.compile(List.of(new FilterGroup(List.of(
+                new FilterCriterion(FilterOption.ofField("orders.prices"), MatchOperation.GREATER_THAN, "10")
+        ))));
+
+        assertTrue(gtTen.test(matchingCustomer));
+        assertFalse(gtTen.test(nonMatchingCustomer));
+    }
 }

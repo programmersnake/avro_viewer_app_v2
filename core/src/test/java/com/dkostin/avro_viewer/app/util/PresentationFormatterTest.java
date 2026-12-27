@@ -54,5 +54,44 @@ class PresentationFormatterTest {
         org.junit.jupiter.api.Assertions.assertTrue(formatted.startsWith("2026-10-03"));
     }
 
+    @Test
+    void testFormatLogicalTemporal() {
+        var tsMillis = org.apache.avro.LogicalTypes.timestampMillis()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.LONG));
+        var tsMicros = org.apache.avro.LogicalTypes.timestampMicros()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.LONG));
+        var localTsMillis = org.apache.avro.LogicalTypes.localTimestampMillis()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.LONG));
+        var localTsMicros = org.apache.avro.LogicalTypes.localTimestampMicros()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.LONG));
+        var dateSchema = org.apache.avro.LogicalTypes.date()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.INT));
+        var timeMillis = org.apache.avro.LogicalTypes.timeMillis()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.INT));
+        var timeMicros = org.apache.avro.LogicalTypes.timeMicros()
+                .addToSchema(org.apache.avro.Schema.create(org.apache.avro.Schema.Type.LONG));
+
+        assertEquals("2026-10-03T12:00:00Z",
+                PresentationFormatter.formatLogicalTemporal(1_791_028_800_000L, tsMillis));
+        assertEquals("2026-10-03T12:00:00.000001Z",
+                PresentationFormatter.formatLogicalTemporal(1_791_028_800_000_001L, tsMicros));
+
+        String localMillis = PresentationFormatter.formatLogicalTemporal(1_791_028_800_123L, localTsMillis);
+        assertEquals("2026-10-03T12:00:00.123", localMillis);
+        org.junit.jupiter.api.Assertions.assertFalse(localMillis.endsWith("Z"));
+
+        String negLocalMillis = PresentationFormatter.formatLogicalTemporal(-1L, localTsMillis);
+        assertEquals("1969-12-31T23:59:59.999", negLocalMillis);
+        org.junit.jupiter.api.Assertions.assertFalse(negLocalMillis.endsWith("Z"));
+
+        String localMicros = PresentationFormatter.formatLogicalTemporal(1_791_028_800_000_001L, localTsMicros);
+        assertEquals("2026-10-03T12:00:00.000001", localMicros);
+        org.junit.jupiter.api.Assertions.assertFalse(localMicros.endsWith("Z"));
+
+        assertEquals("1970-01-02", PresentationFormatter.formatLogicalTemporal(1L, dateSchema));
+        assertEquals("00:00:01.500", PresentationFormatter.formatLogicalTemporal(1_500, timeMillis));
+        assertEquals("00:00:01.000002", PresentationFormatter.formatLogicalTemporal(1_000_002L, timeMicros));
+    }
+
     enum Status {ACTIVE, INACTIVE}
 }
