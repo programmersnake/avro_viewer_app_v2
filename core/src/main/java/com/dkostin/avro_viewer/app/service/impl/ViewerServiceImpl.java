@@ -8,6 +8,7 @@ import com.dkostin.avro_viewer.app.domain.model.fileinfo.AvroFileInfo;
 import com.dkostin.avro_viewer.app.domain.model.filter.FilterGroup;
 import com.dkostin.avro_viewer.app.domain.state.ViewerState;
 import com.dkostin.avro_viewer.app.service.api.*;
+import org.apache.avro.LogicalTypes;
 import org.apache.avro.Schema;
 
 import java.io.IOException;
@@ -375,8 +376,17 @@ public class ViewerServiceImpl implements FileLoader, PageNavigator, SearchFacad
                                                Consumer<Schema> onSchema,
                                                Consumer<List<Map<String, Object>>> onBatch,
                                                SearchControl control) throws Exception {
+        return executeSearchStreaming(request, 0L, onSchema, onBatch, control);
+    }
+
+    @Override
+    public SearchResult executeSearchStreaming(SearchRequest request,
+                                               long startRecord,
+                                               Consumer<Schema> onSchema,
+                                               Consumer<List<Map<String, Object>>> onBatch,
+                                               SearchControl control) throws Exception {
         Objects.requireNonNull(request, "request cannot be null");
-        return fileService.streamSearch(request.file(), request.groups(), request.maxResults(), onSchema, onBatch, control);
+        return fileService.streamSearch(request.file(), request.groups(), startRecord, request.maxResults(), onSchema, onBatch, control);
     }
 
     @Override
@@ -440,6 +450,16 @@ public class ViewerServiceImpl implements FileLoader, PageNavigator, SearchFacad
     }
 
     @Override
+    public long exportToJsonStreaming(Path out, ExportSnapshot snapshot, ExportScope scope,
+                                      boolean jsonLines,
+                                      ExportService.ProgressListener listener) throws IOException {
+        Objects.requireNonNull(snapshot, "snapshot cannot be null");
+        RecordProviderFactory factory = createRecordProviderFactory(snapshot, scope);
+        long knownTotal = resolveKnownTotal(snapshot, scope);
+        return exportService.exportToJsonStreaming(out, factory, jsonLines, knownTotal, listener);
+    }
+
+    @Override
     public ExportSnapshot captureExportSnapshot(List<Map<String, Object>> currentRows) {
         ViewerState s = state.get();
         if (!s.isFileOpen()) {
@@ -498,15 +518,100 @@ public class ViewerServiceImpl implements FileLoader, PageNavigator, SearchFacad
         if (selectedColumns != null && !selectedColumns.isEmpty()) {
             return selectedColumns;
         }
-        if (config != null && !config.deepFlattening()
-                && snapshot.schema() != null
-                && snapshot.schema().getType() == Schema.Type.RECORD
-                && !snapshot.schema().getFields().isEmpty()) {
-            return snapshot.schema().getFields().stream()
+        Schema schema = snapshot.schema();
+        if (schema == null || schema.getType() != Schema.Type.RECORD || schema.getFields().isEmpty()) {
+            return null;
+        }
+        if (config != null && !config.deepFlattening()) {
+            return schema.getFields().stream()
                     .map(Schema.Field::name)
                     .toList();
         }
-        return null;
+        boolean indexArrays = config == null || config.indexBasedSuffixing();
+        return collectStaticLeafColumns(schema, indexArrays).orElse(null);
+    }
+
+    /**
+     * Collects flattened leaf column paths when the schema is statically deterministic
+     * (no maps, no indexed arrays, no multi-branch record unions, no recursion cycles),
+     * enabling single-pass streaming CSV export even when all columns are selected.
+     */
+    private static Optional<List<String>> collectStaticLeafColumns(Schema rootRecord, boolean indexArrays) {
+        List<String> out = new ArrayList<>();
+        Set<String> active = new HashSet<>();
+        if (collectStaticLeavesRecursive(rootRecord, "", 0, indexArrays, active, out) && !out.isEmpty()) {
+            return Optional.of(List.copyOf(out));
+        }
+        return Optional.empty();
+    }
+
+    private static boolean collectStaticLeavesRecursive(Schema schema,
+                                                        String prefix,
+                                                        int depth,
+                                                        boolean indexArrays,
+                                                        Set<String> activeRecords,
+                                                        List<String> out) {
+        if (depth > 10 || schema == null) {
+            return false;
+        }
+        Schema effective = schema;
+        if (effective.getType() == Schema.Type.UNION) {
+            List<Schema> nonNull = new ArrayList<>(effective.getTypes().size());
+            for (Schema branch : effective.getTypes()) {
+                if (branch.getType() != Schema.Type.NULL) {
+                    nonNull.add(branch);
+                }
+            }
+            if (nonNull.size() != 1) {
+                return false;
+            }
+            effective = nonNull.getFirst();
+        }
+
+        return switch (effective.getType()) {
+            case RECORD -> {
+                String name = effective.getFullName();
+                if (!activeRecords.add(name)) {
+                    yield false;
+                }
+                try {
+                    for (Schema.Field f : effective.getFields()) {
+                        String next = prefix.isEmpty() ? f.name() : prefix + "." + f.name();
+                        if (!collectStaticLeavesRecursive(f.schema(), next, depth + 1, indexArrays, activeRecords, out)) {
+                            yield false;
+                        }
+                    }
+                    yield true;
+                } finally {
+                    activeRecords.remove(name);
+                }
+            }
+            case MAP -> false;
+            case ARRAY -> {
+                if (indexArrays || prefix.isEmpty()) {
+                    yield false;
+                }
+                out.add(prefix);
+                yield true;
+            }
+            case UNION -> false;
+            case BYTES, FIXED -> {
+                if (!prefix.isEmpty()) {
+                    if (effective.getLogicalType() instanceof LogicalTypes.Decimal) {
+                        out.add(prefix);
+                    } else {
+                        out.add(prefix + ".__bytes_b64__");
+                    }
+                }
+                yield true;
+            }
+            default -> {
+                if (!prefix.isEmpty()) {
+                    out.add(prefix);
+                }
+                yield true;
+            }
+        };
     }
 
     private long resolveKnownTotal(ExportSnapshot snapshot, ExportScope scope) {

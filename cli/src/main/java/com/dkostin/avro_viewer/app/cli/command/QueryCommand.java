@@ -18,6 +18,7 @@ import com.dkostin.avro_viewer.app.service.impl.AvroRecordProvider;
 import com.dkostin.avro_viewer.app.service.impl.ExportServiceImpl;
 import com.dkostin.avro_viewer.app.util.FieldProjector;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
+import com.dkostin.avro_viewer.app.util.StructuralFlatteningEngine;
 import org.apache.avro.Schema;
 
 import java.io.*;
@@ -130,11 +131,20 @@ public final class QueryCommand {
                 }
             });
             case "json" -> {
-                List<Map<String, Object>> collected = new ArrayList<>();
-                long count = streamMatches(files, groups, offset, limit, selectPaths, fileService, collected::add);
-                JsonSerializer.writeJsonSafe(writer, collected);
-                writer.write('\n');
-                yield count;
+                try (JsonSerializer.JsonArrayStreamWriter arrayWriter = JsonSerializer.openJsonArrayWriter(writer, true)) {
+                    long count = streamMatches(files, groups, offset, limit, selectPaths, fileService, row -> {
+                        try {
+                            arrayWriter.writeElement(row);
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    });
+                    arrayWriter.close();
+                    writer.write('\n');
+                    yield count;
+                } catch (UncheckedIOException e) {
+                    throw e.getCause();
+                }
             }
             case "table" -> {
                 List<Map<String, Object>> collected = new ArrayList<>();
@@ -257,13 +267,23 @@ public final class QueryCommand {
 
         @Override
         public String nextJsonRecord() throws IOException {
+            return JsonSerializer.toCompactJson(nextRecordMap());
+        }
+
+        @Override
+        public Map<String, Object> nextRecordMap() throws IOException {
             if (!hasNext()) {
                 throw new NoSuchElementException("No more records available");
             }
             Map<String, Object> current = nextProjected;
             emitted++;
             advance();
-            return JsonSerializer.toCompactJson(current);
+            return current;
+        }
+
+        @Override
+        public Map<String, String> nextFlattenedRecord(FlatteningConfig config) throws IOException {
+            return StructuralFlatteningEngine.flattenMap(nextRecordMap(), config);
         }
 
         private void closeCurrent() throws IOException {

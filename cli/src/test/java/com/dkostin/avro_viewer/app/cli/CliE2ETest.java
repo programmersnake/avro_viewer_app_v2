@@ -118,6 +118,7 @@ class CliE2ETest {
         assertEquals(0, distinctValid.exitCode());
         JsonNode distJson = MAPPER.readTree(distinctValid.stdout());
         assertEquals(10, distJson.get("matchedRecords").asInt());
+        assertFalse(distJson.get("distinctCapped").asBoolean());
         assertTrue(distJson.get("values").get(0).has("value"));
         assertTrue(distJson.get("values").get(0).has("count"));
 
@@ -179,6 +180,20 @@ class CliE2ETest {
         ExecResult tableRes = exec("query", file1.toString(), "--limit", "2", "--format", "table", "--select", "id,region");
         assertEquals(0, tableRes.exitCode());
         assertTrue(tableRes.stdout().contains("| id | region |"));
+
+        // json array output on empty match
+        ExecResult emptyJson = exec("query", file1.toString(), "--where", "id > 9999", "--format", "json");
+        assertEquals(0, emptyJson.exitCode(), emptyJson.stderr());
+        assertEquals("[]", emptyJson.stdout().trim());
+
+        // json array output on multiple rows
+        ExecResult multiJson = exec("query", file1.toString(), "--limit", "3", "--select", "id,region", "--format", "json");
+        assertEquals(0, multiJson.exitCode(), multiJson.stderr());
+        JsonNode multiRoot = MAPPER.readTree(multiJson.stdout());
+        assertTrue(multiRoot.isArray());
+        assertEquals(3, multiRoot.size());
+        assertTrue(multiRoot.get(0).isObject());
+        assertEquals(0, multiRoot.get(0).get("id").asInt());
     }
 
     @Test

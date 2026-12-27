@@ -1,10 +1,12 @@
 package com.dkostin.avro_viewer.app.service.impl;
 
 import com.dkostin.avro_viewer.app.config.FilterPredicateFactory;
+import com.dkostin.avro_viewer.app.config.FlatteningConfig;
 import com.dkostin.avro_viewer.app.domain.model.filter.FilterGroup;
 import com.dkostin.avro_viewer.app.service.api.RecordProvider;
 import com.dkostin.avro_viewer.app.util.AvroNormalizer;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
+import com.dkostin.avro_viewer.app.util.StructuralFlatteningEngine;
 import org.apache.avro.Schema;
 import org.apache.avro.file.DataFileReader;
 import org.apache.avro.file.SeekableFileInput;
@@ -24,6 +26,7 @@ public class AvroRecordProvider implements RecordProvider {
     private final DataFileReader<GenericRecord> reader;
     private final Schema schema;
     private final Predicate<GenericRecord> predicate;
+    private GenericRecord reuseRecord;
     private GenericRecord nextRecord;
     private boolean isClosed = false;
 
@@ -48,16 +51,16 @@ public class AvroRecordProvider implements RecordProvider {
         }
     }
 
-    private void advance() {
+    private void advance() throws IOException {
         nextRecord = null;
         while (reader.hasNext()) {
             if (Thread.currentThread().isInterrupted()) {
                 Thread.currentThread().interrupt(); // preserve interrupt status
                 break;
             }
-            GenericRecord rec = reader.next();
-            if (predicate.test(rec)) {
-                nextRecord = rec;
+            reuseRecord = reader.next(reuseRecord);
+            if (predicate.test(reuseRecord)) {
+                nextRecord = reuseRecord;
                 break;
             }
         }
@@ -73,6 +76,7 @@ public class AvroRecordProvider implements RecordProvider {
         return JsonSerializer.toCompactJson(nextRecordMap());
     }
 
+    @Override
     @SuppressWarnings("unchecked")
     public Map<String, Object> nextRecordMap() throws IOException {
         if (!hasNext()) {
@@ -82,6 +86,11 @@ public class AvroRecordProvider implements RecordProvider {
         Map<String, Object> normalized = (Map<String, Object>) AvroNormalizer.normalize(rec, schema);
         advance();
         return normalized;
+    }
+
+    @Override
+    public Map<String, String> nextFlattenedRecord(FlatteningConfig config) throws IOException {
+        return StructuralFlatteningEngine.flattenMap(nextRecordMap(), config);
     }
 
     @Override

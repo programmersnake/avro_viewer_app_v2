@@ -174,6 +174,52 @@ class AvroFileServiceImplTest {
     }
 
     @Test
+    void testKnownRecordCountInvalidatesOnFileChangeAndStreamSearchResumes(@TempDir Path tempDir) throws Exception {
+        Path avroFile = tempDir.resolve("resume.avro");
+        List<GenericRecord> batch1 = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            batch1.add(createRecord("item-" + i, i));
+        }
+        try (DataFileWriter<GenericRecord> writer = new DataFileWriter<>(new GenericDatumWriter<>(schema))) {
+            writer.create(schema, avroFile.toFile());
+            for (int i = 0; i < batch1.size(); i++) {
+                writer.append(batch1.get(i));
+                if ((i + 1) % 10 == 0) writer.sync();
+            }
+        }
+        assertEquals(40L, fileService.countRecords(avroFile));
+        assertEquals(40L, fileService.knownRecordCount(avroFile).orElseThrow());
+
+        List<FilterGroup> groups = List.of(new FilterGroup(List.of(
+                new FilterCriterion(FilterOption.ofField("value"), MatchOperation.GREATER_THAN, "-1")
+        )));
+        SearchResult first = fileService.streamSearch(avroFile, groups, 0L, 15, _ -> {}, _ -> {}, SearchControl.noop());
+        assertEquals(StopReason.MAX_RESULTS, first.stopReason());
+        assertEquals(15, first.records().size());
+        assertEquals(15L, first.scanned());
+
+        SearchResult second = fileService.streamSearch(avroFile, groups, first.scanned(), 15, _ -> {}, _ -> {}, SearchControl.noop());
+        assertEquals(StopReason.MAX_RESULTS, second.stopReason());
+        assertEquals(15, second.records().size());
+        assertEquals(15, second.records().getFirst().get("value"));
+        assertEquals(30L, second.scanned());
+
+        SearchResult third = fileService.streamSearch(avroFile, groups, second.scanned(), 15, _ -> {}, _ -> {}, SearchControl.noop());
+        assertEquals(StopReason.COMPLETED, third.stopReason());
+        assertEquals(10, third.records().size());
+        assertEquals(30, third.records().getFirst().get("value"));
+
+        // Overwrite file with a different record count and size -> knownRecordCount must miss
+        List<GenericRecord> batch2 = new ArrayList<>();
+        for (int i = 0; i < 65; i++) {
+            batch2.add(createRecord("new-item-" + i, i));
+        }
+        writeAvroFile(avroFile, schema, batch2);
+        assertTrue(fileService.knownRecordCount(avroFile).isEmpty(),
+                "knownRecordCount must not return stale count after file changes on disk");
+    }
+
+    @Test
     void testRepositionSessionToPageWithBlockIndexMatchesSequential(@TempDir Path tempDir) throws IOException {
         Path avroFile = tempDir.resolve("seek.avro");
         List<GenericRecord> records = new ArrayList<>();
@@ -310,6 +356,40 @@ class AvroFileServiceImplTest {
             lastScanned = p.scanned();
         }
         assertEquals(2500, result.scanned());
+    }
+
+    @Test
+    void testStreamSearchStopDuringUnindexedSkipReturnsUserStopped(@TempDir Path tempDir) throws Exception {
+        Path avroFile = tempDir.resolve("skip_stop.avro");
+        List<GenericRecord> records = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            records.add(createRecord("id-" + i, i));
+        }
+        writeAvroFile(avroFile, schema, records);
+
+        AtomicBoolean stopRequested = new AtomicBoolean(true);
+        SearchControl control = new SearchControl(stopRequested, _ -> {});
+
+        SearchResult result = fileService.streamSearch(avroFile, List.of(), 100L, 50, _ -> {}, _ -> {}, control);
+        assertEquals(StopReason.USER_STOPPED, result.stopReason());
+        assertTrue(result.records().isEmpty());
+        assertTrue(result.scanned() < 100L, "Expected accurate scanned count < startRecord, got " + result.scanned());
+    }
+
+    @Test
+    void testStreamSearchStartPastEofWithoutIndexReportsActualScanned(@TempDir Path tempDir) throws Exception {
+        Path avroFile = tempDir.resolve("past_eof.avro");
+        List<GenericRecord> records = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            records.add(createRecord("id-" + i, i));
+        }
+        writeAvroFile(avroFile, schema, records);
+
+        SearchResult result = fileService.streamSearch(avroFile, List.of(), 500L, 10, _ -> {}, _ -> {}, SearchControl.noop());
+        assertEquals(StopReason.COMPLETED, result.stopReason());
+        assertTrue(result.records().isEmpty());
+        assertEquals(25L, result.scanned());
+        assertEquals(1.0, result.fractionScanned());
     }
 
     private GenericRecord createRecord(String id, int value) {

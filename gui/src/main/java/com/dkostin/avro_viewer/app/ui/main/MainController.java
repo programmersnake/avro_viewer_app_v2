@@ -28,7 +28,6 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
-import javafx.util.converter.NumberStringConverter;
 import org.apache.avro.Schema;
 
 import java.io.File;
@@ -38,6 +37,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -66,12 +66,18 @@ public class MainController {
     private final AtomicLong countSeq = new AtomicLong(0);
     private final AtomicReference<AtomicBoolean> activeCancelFlag = new AtomicReference<>(new AtomicBoolean(false));
     private volatile SearchControl activeSearchControl;
+    private volatile Future<?> activeCountFuture;
     private volatile boolean operationActive = false;
     private volatile boolean searchRunning = false;
+    private volatile boolean jsonExportRunning = false;
+    private volatile Future<?> activeJsonExportFuture;
+    private volatile Runnable activeJsonExportCancelCleanup;
+    private final AtomicBoolean jsonExportCancelled = new AtomicBoolean(false);
+    private Stage jsonExportProgressStage;
+    private boolean updatingMaxResultsFromText = false;
 
     @FXML private Button openBtn;
     @FXML private Button reloadBtn;
-    @FXML private Button fileInfoBtn;
     @FXML private HBox fileBadgeBox;
     @FXML private Label fileNameBadge;
     @FXML private Label fileMetaBadge;
@@ -97,6 +103,7 @@ public class MainController {
     @FXML private TextField pageInputField;
     @FXML private Label pageTotalLabel;
     @FXML private Label pageLabel;
+    @FXML private Button nextMatchesBtn;
     @FXML private Button nextBtn;
     @FXML private ComboBox<Integer> pageSizeCombo;
     @FXML private ProgressBar searchProgressBar;
@@ -107,10 +114,14 @@ public class MainController {
     private ToggleGroup filterModeGroup;
     private final IntegerProperty maxResultsProperty = new SimpleIntegerProperty();
     private int lastSearchResultCount = -1;
+    private long lastSearchMatchOffset = 0;
+    private long lastSearchScannedOffset = 0;
+    private SearchRequest lastSearchRequest;
+    private boolean lastSearchHasMore = false;
     private String cachedCodec;
     private Scene scene;
     private ExportPreviewDialog exportPreviewDialog;
-    private final FileInfoWindow fileInfoWindow = new FileInfoWindow();
+    private final FileInfoWindow fileInfoWindow;
     private boolean filtersExpanded = true;
     private boolean updatingPageSizeCombo = false;
     private BiConsumer<String, Throwable> errorHandler = ErrorAlert::showError;
@@ -122,6 +133,7 @@ public class MainController {
         this.exportFacade = ctx.exportFacade();
         this.rowViewWindow = ctx.jsonWindow();
         this.preferences = ctx.preferences();
+        this.fileInfoWindow = new FileInfoWindow(this.preferences);
     }
 
     public void setErrorHandler(BiConsumer<String, Throwable> errorHandler) {
@@ -191,11 +203,23 @@ public class MainController {
 
         initPageSizeCombo();
         bindMaxResultsField();
+        initFileBadgeAccessibility();
         filtersUi.clearFilters();
         updatePageLabel();
         statusLabel.setText("Ready");
         updateActiveFiltersBadge();
         updateControls();
+    }
+
+    private void initFileBadgeAccessibility() {
+        if (fileBadgeBox == null) return;
+        Tooltip.install(fileBadgeBox, new Tooltip("File Info, schema & metadata (Shortcut+I)"));
+        fileBadgeBox.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ENTER || e.getCode() == KeyCode.SPACE) {
+                onFileInfo();
+                e.consume();
+            }
+        });
     }
 
     private void initFilterModeGroup() {
@@ -241,27 +265,69 @@ public class MainController {
     }
 
     private void bindMaxResultsField() {
-        maxResultsProperty.set(searchFacade.getDefaultMaxResults());
-        maxResultsField.textProperty().addListener((_, _, newV) -> {
-            if (newV == null) return;
-            if (!newV.matches("\\d*")) {
-                maxResultsField.setText(newV.replaceAll("[^\\d]", ""));
-                return;
+        int defaultMax = searchFacade.getDefaultMaxResults();
+        maxResultsProperty.set(defaultMax);
+        TextFormatter<String> formatter = new TextFormatter<>(change -> {
+            String next = change.getControlNewText();
+            if (next.isEmpty()) {
+                return change;
             }
-            if (!newV.isEmpty()) {
+            if (!next.matches("\\d*")) {
+                return null;
+            }
+            try {
+                int parsed = Integer.parseInt(next);
+                if (parsed > MAX_RESULTS_LIMIT) {
+                    String clamped = String.valueOf(MAX_RESULTS_LIMIT);
+                    change.setRange(0, change.getControlText().length());
+                    change.setText(clamped);
+                    change.selectRange(clamped.length(), clamped.length());
+                    statusLabel.setText("Max results clamped to " + MAX_RESULTS_LIMIT);
+                    return change;
+                }
+            } catch (NumberFormatException ignored) {
+                String clamped = String.valueOf(MAX_RESULTS_LIMIT);
+                change.setRange(0, change.getControlText().length());
+                change.setText(clamped);
+                change.selectRange(clamped.length(), clamped.length());
+                statusLabel.setText("Max results clamped to " + MAX_RESULTS_LIMIT);
+                return change;
+            }
+            return change;
+        });
+        maxResultsField.setTextFormatter(formatter);
+        maxResultsField.setText(String.valueOf(defaultMax));
+        maxResultsField.textProperty().addListener((_, _, newV) -> {
+            if (newV != null && !newV.isEmpty()) {
                 try {
                     int parsed = Integer.parseInt(newV);
-                    if (parsed > MAX_RESULTS_LIMIT) {
-                        maxResultsField.setText(String.valueOf(MAX_RESULTS_LIMIT));
-                        statusLabel.setText("Max results clamped to " + MAX_RESULTS_LIMIT);
+                    if (parsed >= 1) {
+                        updatingMaxResultsFromText = true;
+                        try {
+                            maxResultsProperty.set(Math.min(MAX_RESULTS_LIMIT, parsed));
+                        } finally {
+                            updatingMaxResultsFromText = false;
+                        }
                     }
                 } catch (NumberFormatException ignored) {
-                    maxResultsField.setText(String.valueOf(MAX_RESULTS_LIMIT));
-                    statusLabel.setText("Max results clamped to " + MAX_RESULTS_LIMIT);
                 }
             }
         });
-        maxResultsField.textProperty().bindBidirectional(maxResultsProperty, new NumberStringConverter());
+        maxResultsField.focusedProperty().addListener((_, _, focused) -> {
+            if (!focused) {
+                normalizeMaxResultsField();
+            }
+        });
+        maxResultsField.setOnAction(_ -> normalizeMaxResultsField());
+        maxResultsProperty.addListener((_, _, newVal) -> {
+            if (updatingMaxResultsFromText) {
+                return;
+            }
+            String desired = String.valueOf(newVal.intValue());
+            if (!desired.equals(maxResultsField.getText())) {
+                maxResultsField.setText(desired);
+            }
+        });
     }
 
     private void configureDragAndDrop(Scene targetScene) {
@@ -404,7 +470,9 @@ public class MainController {
         fc.setTitle("Open .avro file");
         fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("Avro files (*.avro)", "*.avro"));
         Path current = fileLoader.getCurrentFile();
-        Path initialDir = current != null ? current.getParent() : null;
+        Path initialDir = current != null && current.getParent() != null
+                ? current.getParent()
+                : preferences.getLastDirectory().orElse(null);
         if (initialDir != null && Files.isDirectory(initialDir)) {
             fc.setInitialDirectory(initialDir.toFile());
         }
@@ -412,6 +480,7 @@ public class MainController {
         File file = fc.showOpenDialog(table.getScene().getWindow());
         if (file == null) return;
 
+        preferences.setLastDirectory(file.toPath().getParent());
         openFilePath(file.toPath());
     }
 
@@ -431,9 +500,12 @@ public class MainController {
         // 2. Immediately clean & reset filters, inspector, and UI state for the new file
         filtersUi.resetForSchema(null);
         maxResultsProperty.set(searchFacade.getDefaultMaxResults());
-        lastSearchResultCount = -1;
+        resetSearchPagination();
         cachedCodec = null;
         rowViewWindow.closeIfOpen();
+        if (exportPreviewDialog != null) {
+            exportPreviewDialog.closeIfOpen();
+        }
 
         tableViewWindow.prepareForStream(null, 0, "Opening " + fileName + "…");
         updateWindowTitle(fileName + " — Avro Viewer");
@@ -482,6 +554,7 @@ public class MainController {
                     if (!isCurrentOp(opId)) return;
                     finishOperation();
                     if (!isCancellation(ex)) {
+                        fileInfoWindow.closeIfOpen();
                         reportError("Error opening file: " + normalizedPath, ex);
                         statusLabel.setText("Error opening file: " + fileName);
                     }
@@ -499,7 +572,7 @@ public class MainController {
 
         long opId = beginNewOperation(false);
         countSeq.incrementAndGet();
-        lastSearchResultCount = -1;
+        resetSearchPagination();
         cachedCodec = null;
         filtersUi.clearFilters();
 
@@ -599,6 +672,20 @@ public class MainController {
             return;
         }
 
+        executeResumableSearch(request, 0L, 0L);
+    }
+
+    @FXML
+    private void onLoadNextMatches() {
+        if (!fileLoader.isFileOpen() || lastSearchRequest == null || !lastSearchHasMore || operationActive) {
+            return;
+        }
+        long nextMatchOffset = lastSearchMatchOffset + Math.max(0, lastSearchResultCount);
+        executeResumableSearch(lastSearchRequest, lastSearchScannedOffset, nextMatchOffset);
+    }
+
+    private void executeResumableSearch(SearchRequest request, long startRecord, long matchOffset) {
+        int max = request.maxResults();
         long opId = beginNewOperation(true);
         AtomicBoolean stopRequested = new AtomicBoolean(false);
         AtomicBoolean cancelFlag = activeCancelFlag.get();
@@ -618,7 +705,7 @@ public class MainController {
         });
         this.activeSearchControl = searchControl;
 
-        tableViewWindow.prepareForStream(request.schema(), 0, "Searching records…");
+        tableViewWindow.prepareForStream(request.schema(), matchOffset, "Searching records…");
         setSearchButtonRunning(true);
         setStreamingProgress(true, ProgressIndicator.INDETERMINATE_PROGRESS);
         statusLabel.setText("Searching…");
@@ -631,7 +718,6 @@ public class MainController {
 
         ioExecutor.submit(() -> {
             try {
-                // Propagate external cancellation (e.g., new file opened) into search stop
                 SearchControl wrappedControl = new SearchControl(stopRequested, progress -> {
                     if (cancelFlag.get()) {
                         stopRequested.set(true);
@@ -641,6 +727,7 @@ public class MainController {
 
                 SearchResult result = searchFacade.executeSearchStreaming(
                         request,
+                        startRecord,
                         _ -> {},
                         batch -> {
                             if (cancelFlag.get()) {
@@ -668,10 +755,26 @@ public class MainController {
                     }
 
                     if (result.records().isEmpty()) {
-                        tableViewWindow.setPlaceholderText("No matching records", "Adjust filters or click Clear");
+                        if (result.stopReason() == StopReason.USER_STOPPED) {
+                            tableViewWindow.setPlaceholderText(
+                                    "Search stopped",
+                                    "Click Next to resume or Clear"
+                            );
+                        } else {
+                            tableViewWindow.setPlaceholderText(
+                                    startRecord > 0 ? "No more matching records" : "No matching records",
+                                    startRecord > 0 ? "Reached end of file" : "Adjust filters or click Clear"
+                            );
+                        }
                     }
 
+                    lastSearchRequest = request;
+                    lastSearchMatchOffset = matchOffset;
                     lastSearchResultCount = result.records().size();
+                    lastSearchScannedOffset = nextScannedOffset(startRecord, result);
+                    lastSearchHasMore = result.stopReason() == StopReason.MAX_RESULTS
+                            || result.stopReason() == StopReason.USER_STOPPED;
+
                     if (result.stopReason() == StopReason.USER_STOPPED) {
                         int pct = (int) Math.round(result.fractionScanned() * 100);
                         statusLabel.setText("Stopped" + (pct > 0 ? " at " + pct + "%" : "")
@@ -684,7 +787,6 @@ public class MainController {
                         statusLabel.setText("Matched " + PresentationFormatter.formatCount(lastSearchResultCount)
                                 + " of " + PresentationFormatter.formatCount(result.scanned()) + " scanned");
                     }
-                    pageLabel.setText("Search (" + PresentationFormatter.formatCount(lastSearchResultCount) + ")");
                     updatePageLabel();
                     updateControls();
                 });
@@ -705,8 +807,15 @@ public class MainController {
     @FXML
     private void onClearFilters(ActionEvent ignored) {
         filtersUi.clearFilters();
-        lastSearchResultCount = -1;
-        maxResultsProperty.set(searchFacade.getDefaultMaxResults());
+        resetSearchPagination();
+        int defaultMax = searchFacade.getDefaultMaxResults();
+        maxResultsProperty.set(defaultMax);
+        if (maxResultsField != null) {
+            String desired = String.valueOf(defaultMax);
+            if (!desired.equals(maxResultsField.getText())) {
+                maxResultsField.setText(desired);
+            }
+        }
         updateActiveFiltersBadge();
 
         if (!fileLoader.isFileOpen()) {
@@ -938,37 +1047,250 @@ public class MainController {
     // Export
     // ---------------------------
 
+    record JsonExportChoice(ExportScope scope, boolean jsonLines) {}
+
     @FXML
     private void onExportJson() {
+        if (jsonExportRunning) {
+            return;
+        }
         List<Map<String, Object>> rows = tableViewWindow.snapshotVisibleRows();
-        if (rows.isEmpty()) {
+        if (!fileLoader.isFileOpen() || rows.isEmpty()) {
             statusLabel.setText("Nothing to export");
             return;
         }
 
+        ExportSnapshot snapshot = exportFacade.captureExportSnapshot(rows);
+        Dialog<JsonExportChoice> dialog = createJsonExportDialog(snapshot, rows.size());
+
+        Optional<JsonExportChoice> choiceOpt = dialog.showAndWait();
+        if (choiceOpt.isEmpty()) return;
+        JsonExportChoice choice = choiceOpt.get();
+
+        String ext = choice.jsonLines() ? "jsonl" : "json";
         FileChooser fc = new FileChooser();
-        fc.setTitle("Export to JSON");
-        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON (*.json)", "*.json"));
-        String suffix = searchFacade.isSearchMode() ? "search-results" : "page-" + (pageNavigator.getPageIndex() + 1);
-        fc.setInitialFileName("export-" + suffix + ".json");
+        fc.setTitle("Export to " + ext.toUpperCase(Locale.ROOT));
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                choice.jsonLines() ? "JSON Lines (*.jsonl)" : "JSON (*.json)",
+                "*." + ext));
+        fc.setInitialFileName("export-" + snapshot.fileNameSuffix(choice.scope()) + "." + ext);
+        preferences.getLastDirectory().ifPresent(dir -> fc.setInitialDirectory(dir.toFile()));
 
         File out = fc.showSaveDialog(table.getScene().getWindow());
         if (out == null) return;
+        preferences.setLastDirectory(out.toPath().getParent());
 
-        String scopeDesc = searchFacade.isSearchMode() ? "search results" : "page " + (pageNavigator.getPageIndex() + 1);
-        statusLabel.setText("Exporting " + rows.size() + " rows to JSON…");
+        startJsonExport(out.toPath(), snapshot, choice.scope(), choice.jsonLines(), null);
+    }
 
-        ioExecutor.submit(() -> {
-            try {
-                exportFacade.exportToJson(out.toPath(), rows);
-                Platform.runLater(() -> statusLabel.setText("Exported " + rows.size() + " rows (" + scopeDesc + ") to " + out.getName()));
-            } catch (Exception ex) {
+    Dialog<JsonExportChoice> createJsonExportDialog(ExportSnapshot snapshot, int visibleRowCount) {
+        Dialog<JsonExportChoice> dialog = new Dialog<>();
+        dialog.setTitle("Export to JSON");
+        dialog.setHeaderText("Choose export scope and format");
+        if (table.getScene() != null) {
+            if (table.getScene().getWindow() != null) {
+                dialog.initOwner(table.getScene().getWindow());
+            }
+            dialog.getDialogPane().getStylesheets().setAll(table.getScene().getStylesheets());
+        }
+
+        ToggleGroup scopeGroup = new ToggleGroup();
+        RadioButton currentViewRadio = new RadioButton(
+                "Current " + snapshot.viewDescription() + " (" + visibleRowCount + " rows)");
+        currentViewRadio.setToggleGroup(scopeGroup);
+        currentViewRadio.setSelected(true);
+        RadioButton allRadio = new RadioButton(
+                snapshot.searchMode() ? "All records matching filters" : "All records in file");
+        allRadio.setToggleGroup(scopeGroup);
+
+        ToggleGroup formatGroup = new ToggleGroup();
+        RadioButton jsonArrayRadio = new RadioButton("JSON Array (.json)");
+        jsonArrayRadio.setToggleGroup(formatGroup);
+        jsonArrayRadio.setSelected(true);
+        RadioButton jsonlRadio = new RadioButton("JSON Lines (.jsonl)");
+        jsonlRadio.setToggleGroup(formatGroup);
+
+        Label scopeHeader = new Label("Scope");
+        scopeHeader.getStyleClass().add("section-label");
+        Label formatHeader = new Label("Format");
+        formatHeader.getStyleClass().add("section-label");
+
+        VBox content = new VBox(10,
+                scopeHeader,
+                currentViewRadio, allRadio,
+                new Separator(),
+                formatHeader,
+                jsonArrayRadio, jsonlRadio
+        );
+        content.setPadding(new javafx.geometry.Insets(8, 4, 4, 4));
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        dialog.setResultConverter(btn -> btn == ButtonType.OK
+                ? new JsonExportChoice(
+                        allRadio.isSelected() ? ExportScope.ALL_MATCHING : ExportScope.CURRENT_VIEW,
+                        jsonlRadio.isSelected())
+                : null);
+        return dialog;
+    }
+
+    Future<?> startJsonExport(Path outPath,
+                              ExportSnapshot snapshot,
+                              ExportScope scope,
+                              boolean jsonLines,
+                              Runnable onComplete) {
+        if (jsonExportRunning) {
+            return activeJsonExportFuture;
+        }
+        String scopeDesc = snapshot.scopeDescription(scope);
+        jsonExportRunning = true;
+        jsonExportCancelled.set(false);
+        updateControls();
+        if (!operationActive) {
+            statusLabel.setText("Exporting " + scopeDesc + " to " + outPath.getFileName() + "…");
+        }
+
+        Label exportLabel = new Label("Exporting " + scopeDesc + " to " + outPath.getFileName() + "…");
+        ProgressBar exportBar = new ProgressBar(ProgressIndicator.INDETERMINATE_PROGRESS);
+        exportBar.setMaxWidth(Double.MAX_VALUE);
+        Button cancelExportBtn = new Button("Cancel");
+        cancelExportBtn.getStyleClass().add("btn");
+        cancelExportBtn.setOnAction(_ -> cancelActiveJsonExport());
+
+        Stage progressStage = createJsonExportProgressStage(exportLabel, exportBar, cancelExportBtn);
+        jsonExportProgressStage = progressStage;
+        if (progressStage != null) {
+            progressStage.show();
+        }
+
+        AtomicLong lastUpdate = new AtomicLong(0L);
+        AtomicBoolean workerStarted = new AtomicBoolean(false);
+        AtomicBoolean finished = new AtomicBoolean(false);
+        activeJsonExportCancelCleanup = () -> {
+            if (workerStarted.compareAndSet(false, true) && finished.compareAndSet(false, true)) {
                 Platform.runLater(() -> {
-                    reportError("Export JSON failed", ex);
-                    statusLabel.setText("Export JSON failed");
+                    finishJsonExport();
+                    if (!operationActive && statusLabel != null) {
+                        statusLabel.setText("JSON export cancelled");
+                    }
+                    if (onComplete != null) onComplete.run();
                 });
             }
+        };
+        Future<?> future = ioExecutor.submit(() -> {
+            if (!workerStarted.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                long written = exportFacade.exportToJsonStreaming(
+                        outPath,
+                        snapshot,
+                        scope,
+                        jsonLines,
+                        (_, current, total) -> {
+                            long now = System.currentTimeMillis();
+                            if (now - lastUpdate.get() >= 100L || current == total) {
+                                lastUpdate.set(now);
+                                double prog = total > 0 ? (double) current / total : ProgressIndicator.INDETERMINATE_PROGRESS;
+                                Platform.runLater(() -> {
+                                    if (!finished.get()) {
+                                        exportBar.setProgress(prog);
+                                        exportLabel.setText("Exported " + PresentationFormatter.formatCount(current) + " rows…");
+                                    }
+                                });
+                            }
+                        }
+                );
+                if (finished.compareAndSet(false, true)) {
+                    Platform.runLater(() -> {
+                        finishJsonExport();
+                        if (jsonExportCancelled.get()) {
+                            if (!operationActive) {
+                                statusLabel.setText("JSON export cancelled");
+                            }
+                        } else if (!operationActive) {
+                            statusLabel.setText("Exported " + PresentationFormatter.formatCount(written)
+                                    + " rows (" + scopeDesc + ") to " + outPath.getFileName());
+                        }
+                        if (onComplete != null) onComplete.run();
+                    });
+                }
+            } catch (Exception ex) {
+                if (finished.compareAndSet(false, true)) {
+                    Platform.runLater(() -> {
+                        boolean cancelled = jsonExportCancelled.get() || isCancellation(ex);
+                        finishJsonExport();
+                        if (cancelled) {
+                            if (!operationActive) {
+                                statusLabel.setText("JSON export cancelled");
+                            }
+                        } else {
+                            reportError("Export JSON failed", ex);
+                            if (!operationActive) {
+                                statusLabel.setText("Export JSON failed");
+                            }
+                        }
+                        if (onComplete != null) onComplete.run();
+                    });
+                }
+            }
         });
+        activeJsonExportFuture = future;
+        return future;
+    }
+
+    private Stage createJsonExportProgressStage(Label label, ProgressBar bar, Button cancelBtn) {
+        if (table == null || table.getScene() == null || table.getScene().getWindow() == null) {
+            return null;
+        }
+        Stage stage = new Stage();
+        stage.setTitle("Exporting JSON");
+        stage.initOwner(table.getScene().getWindow());
+        stage.initModality(javafx.stage.Modality.NONE);
+        stage.setResizable(false);
+        HBox btnRow = new HBox(cancelBtn);
+        btnRow.setAlignment(javafx.geometry.Pos.CENTER_RIGHT);
+        VBox box = new VBox(10, label, bar, btnRow);
+        box.setPadding(new javafx.geometry.Insets(14));
+        box.setPrefWidth(360);
+        box.getStyleClass().add("surface");
+        Scene progressScene = new Scene(box);
+        if (table.getScene().getStylesheets() != null) {
+            progressScene.getStylesheets().setAll(table.getScene().getStylesheets());
+        }
+        stage.setScene(progressScene);
+        stage.setOnCloseRequest(e -> {
+            e.consume();
+            cancelActiveJsonExport();
+        });
+        return stage;
+    }
+
+    private void finishJsonExport() {
+        jsonExportRunning = false;
+        activeJsonExportFuture = null;
+        activeJsonExportCancelCleanup = null;
+        Stage st = jsonExportProgressStage;
+        jsonExportProgressStage = null;
+        if (st != null && st.isShowing()) {
+            st.close();
+        }
+        updateControls();
+    }
+
+    void cancelActiveJsonExport() {
+        jsonExportCancelled.set(true);
+        Future<?> f = activeJsonExportFuture;
+        if (f != null) {
+            f.cancel(true);
+        }
+        Runnable cleanup = activeJsonExportCancelCleanup;
+        if (cleanup != null) {
+            cleanup.run();
+        }
+    }
+
+    boolean isJsonExportRunning() {
+        return jsonExportRunning;
     }
 
     @FXML
@@ -991,9 +1313,10 @@ public class MainController {
 
     private void triggerBackgroundRecordCount(Path targetFile, String fileName, long originOpId) {
         if (targetFile == null) return;
+        cancelActiveCount();
         long countId = countSeq.incrementAndGet();
 
-        ioExecutor.submit(() -> {
+        activeCountFuture = ioExecutor.submit(() -> {
             try {
                 AvroFileInfo info = fileLoader.getFileInfo();
                 long total = fileLoader.countRecords(targetFile);
@@ -1002,7 +1325,10 @@ public class MainController {
                         return;
                     }
                     cachedCodec = info.codec();
-                    updateFileBadge(fileName, cachedCodec + " · " + PresentationFormatter.formatCount(total) + " rows");
+                    String displayCodec = (cachedCodec == null || cachedCodec.isBlank() || "null".equalsIgnoreCase(cachedCodec))
+                            ? "uncompressed"
+                            : cachedCodec;
+                    updateFileBadge(fileName, displayCodec + " · " + PresentationFormatter.formatCount(total) + " rows");
                     updatePageLabel();
                     updateControls();
                     refreshFileInfoIfOpen();
@@ -1010,6 +1336,28 @@ public class MainController {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    private void cancelActiveCount() {
+        Future<?> f = activeCountFuture;
+        if (f != null) {
+            f.cancel(true);
+            activeCountFuture = null;
+        }
+    }
+
+    static long nextScannedOffset(long startRecord, SearchResult result) {
+        return result.stopReason() == StopReason.USER_STOPPED
+                ? Math.max(startRecord, result.scanned())
+                : result.scanned();
+    }
+
+    private void resetSearchPagination() {
+        lastSearchResultCount = -1;
+        lastSearchMatchOffset = 0;
+        lastSearchScannedOffset = 0;
+        lastSearchRequest = null;
+        lastSearchHasMore = false;
     }
 
     private void refreshFileInfoIfOpen() {
@@ -1113,8 +1461,19 @@ public class MainController {
     /** Releases background threads and secondary windows cleanly on application exit. */
     public void shutdown() {
         beginNewOperation(false);
+        cancelActiveCount();
+        cancelActiveJsonExport();
         operationActive = false;
         rowViewWindow.closeIfOpen();
+        fileInfoWindow.closeIfOpen();
+        if (exportPreviewDialog != null) {
+            exportPreviewDialog.closeIfOpen();
+        }
+        Stage st = jsonExportProgressStage;
+        jsonExportProgressStage = null;
+        if (st != null && st.isShowing()) {
+            st.close();
+        }
         ioExecutor.shutdownNow();
     }
 
@@ -1124,8 +1483,7 @@ public class MainController {
         boolean hasRows = table.getItems() != null && !table.getItems().isEmpty();
 
         if (reloadBtn != null) reloadBtn.setDisable(noFile || busy);
-        if (fileInfoBtn != null) fileInfoBtn.setDisable(noFile);
-        if (exportJsonBtn != null) exportJsonBtn.setDisable(noFile || !hasRows || busy);
+        if (exportJsonBtn != null) exportJsonBtn.setDisable(noFile || !hasRows || busy || jsonExportRunning);
         if (exportCsvBtn != null) exportCsvBtn.setDisable(noFile || !hasRows || busy);
         if (copyCliBtn != null) copyCliBtn.setDisable(noFile);
 
@@ -1135,6 +1493,7 @@ public class MainController {
             if (pageSizeCombo != null) pageSizeCombo.setDisable(true);
             if (maxResultsField != null) maxResultsField.setDisable(true);
             if (pageInputField != null) pageInputField.setDisable(true);
+            if (nextMatchesBtn != null) nextMatchesBtn.setDisable(true);
             prevBtn.setDisable(true);
             nextBtn.setDisable(true);
             return;
@@ -1146,6 +1505,15 @@ public class MainController {
         if (maxResultsField != null) maxResultsField.setDisable(noFile || busy);
 
         boolean searchMode = searchFacade.isSearchMode();
+        if (nextMatchesBtn != null) {
+            boolean showNextMatches = !noFile && searchMode && lastSearchHasMore && lastSearchRequest != null;
+            nextMatchesBtn.setVisible(showNextMatches);
+            nextMatchesBtn.setManaged(showNextMatches);
+            nextMatchesBtn.setDisable(busy);
+            if (showNextMatches) {
+                nextMatchesBtn.setText("Next " + lastSearchRequest.maxResults() + " ›");
+            }
+        }
         if (pageInputField != null) {
             pageInputField.setDisable(noFile || busy || searchMode);
         }
@@ -1182,7 +1550,13 @@ public class MainController {
         }
         if (searchMode) {
             if (pageLabel != null) {
-                pageLabel.setText("Search (" + PresentationFormatter.formatCount(Math.max(0, lastSearchResultCount)) + ")");
+                int count = Math.max(0, lastSearchResultCount);
+                if (lastSearchMatchOffset > 0 && count > 0) {
+                    pageLabel.setText("Search (" + PresentationFormatter.formatCount(lastSearchMatchOffset + 1)
+                            + "–" + PresentationFormatter.formatCount(lastSearchMatchOffset + count) + ")");
+                } else {
+                    pageLabel.setText("Search (" + PresentationFormatter.formatCount(count) + ")");
+                }
             }
             return;
         }
@@ -1209,24 +1583,41 @@ public class MainController {
         }
     }
 
-    private int safeMaxResults() {
+    private int normalizeMaxResultsField() {
+        int defaultMax = searchFacade.getDefaultMaxResults();
+        if (maxResultsField == null) {
+            maxResultsProperty.set(defaultMax);
+            return defaultMax;
+        }
         String s = maxResultsField.getText();
+        int resolved;
         if (s == null || s.isBlank()) {
-            maxResultsProperty.set(searchFacade.getDefaultMaxResults());
-            return searchFacade.getDefaultMaxResults();
-        }
-        try {
-            int v = Math.max(1, Integer.parseInt(s));
-            if (v > MAX_RESULTS_LIMIT) {
-                v = MAX_RESULTS_LIMIT;
-                statusLabel.setText("Max results clamped to " + MAX_RESULTS_LIMIT);
+            resolved = defaultMax;
+        } else {
+            try {
+                int v = Integer.parseInt(s);
+                if (v < 1) {
+                    resolved = 1;
+                } else if (v > MAX_RESULTS_LIMIT) {
+                    resolved = MAX_RESULTS_LIMIT;
+                    statusLabel.setText("Max results clamped to " + MAX_RESULTS_LIMIT);
+                } else {
+                    resolved = v;
+                }
+            } catch (NumberFormatException ex) {
+                resolved = defaultMax;
             }
-            maxResultsProperty.set(v);
-            return v;
-        } catch (NumberFormatException ex) {
-            maxResultsProperty.set(searchFacade.getDefaultMaxResults());
-            return searchFacade.getDefaultMaxResults();
         }
+        maxResultsProperty.set(resolved);
+        String desired = String.valueOf(resolved);
+        if (!desired.equals(maxResultsField.getText())) {
+            maxResultsField.setText(desired);
+        }
+        return resolved;
+    }
+
+    private int safeMaxResults() {
+        return normalizeMaxResultsField();
     }
 
     private void reportError(String title, Throwable ex) {
@@ -1234,7 +1625,17 @@ public class MainController {
     }
 
     private static boolean isCancellation(Throwable ex) {
-        return ex instanceof InterruptedIOException || ex instanceof InterruptedException;
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof InterruptedIOException
+                    || cur instanceof InterruptedException
+                    || cur instanceof java.nio.channels.ClosedByInterruptException
+                    || cur instanceof java.util.concurrent.CancellationException) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     @FunctionalInterface

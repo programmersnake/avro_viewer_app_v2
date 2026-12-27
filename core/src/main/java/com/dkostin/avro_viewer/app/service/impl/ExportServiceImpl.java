@@ -37,6 +37,54 @@ public class ExportServiceImpl implements ExportService {
     }
 
     @Override
+    public long exportToJsonStreaming(Path out, RecordProviderFactory providerFactory,
+                                      boolean jsonLines, long knownTotal,
+                                      ProgressListener listener) throws IOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Export cancelled by user");
+        }
+        long[] written = {0};
+        AtomicFileWriter.write(out, tmp -> {
+            try (BufferedWriter w = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8);
+                 RecordProvider provider = providerFactory.create()) {
+                if (jsonLines) {
+                    while (provider.hasNext()) {
+                        if (Thread.currentThread().isInterrupted()) {
+                            throw new InterruptedIOException("Export cancelled by user");
+                        }
+                        w.write(provider.nextJsonRecord());
+                        w.write('\n');
+                        written[0]++;
+                        if (listener != null) {
+                            listener.onProgress(2, written[0], knownTotal);
+                        }
+                    }
+                } else {
+                    try (JsonSerializer.JsonArrayStreamWriter arrayWriter = JsonSerializer.openJsonArrayWriter(w, true)) {
+                        while (provider.hasNext()) {
+                            if (Thread.currentThread().isInterrupted()) {
+                                throw new InterruptedIOException("Export cancelled by user");
+                            }
+                            Map<String, Object> row = provider.nextRecordMap();
+                            if (row != null) {
+                                arrayWriter.writeElement(row);
+                            } else {
+                                JsonNode node = JSON_MAPPER.readTree(provider.nextJsonRecord());
+                                arrayWriter.writeElement(node);
+                            }
+                            written[0]++;
+                            if (listener != null) {
+                                listener.onProgress(2, written[0], knownTotal);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        return written[0];
+    }
+
+    @Override
     public long exportToCsvStreaming(Path out, RecordProviderFactory providerFactory, FlatteningConfig config,
                                      char delimiter, ProgressListener listener) throws IOException {
         return exportToCsvStreaming(out, providerFactory, config, delimiter, null, -1L, listener);
@@ -85,7 +133,6 @@ public class ExportServiceImpl implements ExportService {
 
         LinkedHashSet<String> fixedHeaders = normalizeSelectedColumns(selectedColumns);
         if (!fixedHeaders.isEmpty()) {
-            // Single-pass streaming fast path: target columns are already known
             try (RecordProvider provider = providerFactory.create()) {
                 if (!provider.hasNext()) {
                     return 0;
@@ -94,7 +141,7 @@ public class ExportServiceImpl implements ExportService {
             }
         }
 
-        // Two-pass path: discover dynamic flattened columns before writing CSV
+        // Two-pass path for dynamic schemas (maps, indexed arrays, multi-branch unions)
         LinkedHashSet<String> headerKeys = new LinkedHashSet<>();
         long count = 0;
         try (RecordProvider provider = providerFactory.create()) {
@@ -102,9 +149,7 @@ public class ExportServiceImpl implements ExportService {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedIOException("Export cancelled by user");
                 }
-                String json = provider.nextJsonRecord();
-                JsonNode node = JSON_MAPPER.readTree(json);
-                Map<String, String> flatRow = StructuralFlatteningEngine.flatten(node, config);
+                Map<String, String> flatRow = readFlattened(provider, config);
                 headerKeys.addAll(flatRow.keySet());
                 count++;
                 if (listener != null) {
@@ -139,12 +184,22 @@ public class ExportServiceImpl implements ExportService {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedIOException("CSV formatting cancelled");
                 }
-                Map<String, String> projected = new java.util.LinkedHashMap<>(row);
+                Map<String, String> projected = new LinkedHashMap<>(row);
                 projected.keySet().retainAll(allowed);
                 seqWriter.write(projected);
             }
         }
         return sw.toString();
+    }
+
+    private static Map<String, String> readFlattened(RecordProvider provider, FlatteningConfig config) throws IOException {
+        Map<String, String> direct = provider.nextFlattenedRecord(config);
+        if (direct != null) {
+            return direct;
+        }
+        String json = provider.nextJsonRecord();
+        JsonNode node = JSON_MAPPER.readTree(json);
+        return StructuralFlatteningEngine.flatten(node, config);
     }
 
     private static CsvSchema buildCsvSchema(Collection<String> headerKeys, char delimiter) {
@@ -173,9 +228,7 @@ public class ExportServiceImpl implements ExportService {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedIOException("Export cancelled by user");
                 }
-                String json = provider.nextJsonRecord();
-                JsonNode node = JSON_MAPPER.readTree(json);
-                Map<String, String> flatRow = StructuralFlatteningEngine.flatten(node, config);
+                Map<String, String> flatRow = readFlattened(provider, config);
                 if (filterKeys != null) {
                     flatRow.keySet().retainAll(filterKeys);
                 }

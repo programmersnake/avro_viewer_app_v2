@@ -2,8 +2,11 @@ package com.dkostin.avro_viewer.app.ui.config;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.prefs.Preferences;
 
@@ -19,6 +22,7 @@ public final class AppPreferences {
     private static final String KEY_CSV_DEEP_FLATTENING = "export.csv.deepFlattening";
     private static final String KEY_CSV_INDEX_SUFFIXING = "export.csv.indexBasedSuffixing";
     private static final String KEY_CSV_DELIMITER = "export.csv.delimiter";
+    private static final String KEY_LAST_DIR = "io.lastDirectory";
 
     private interface Store {
         String get(String key, String defaultValue);
@@ -95,6 +99,28 @@ public final class AppPreferences {
     public void setCsvDelimiterLabel(String label) {
         if (label != null && !label.isBlank()) {
             store.put(KEY_CSV_DELIMITER, label);
+        }
+    }
+
+    public Optional<Path> getLastDirectory() {
+        String raw = store.get(KEY_LAST_DIR, null);
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Path path = Path.of(raw).toAbsolutePath().normalize();
+            return Files.isDirectory(path) ? Optional.of(path) : Optional.empty();
+        } catch (RuntimeException ignored) {
+            return Optional.empty();
+        }
+    }
+
+    public void setLastDirectory(Path directory) {
+        if (directory != null) {
+            Path normalized = directory.toAbsolutePath().normalize();
+            if (Files.isDirectory(normalized)) {
+                store.put(KEY_LAST_DIR, normalized.toString());
+            }
         }
     }
 

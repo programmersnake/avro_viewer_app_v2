@@ -309,6 +309,46 @@ class SecondaryWindowsE2ETest {
         }
     }
 
+    @Test
+    void rowViewWindowKeepsHighlightAfterSwitchingRowWithActiveFilter() throws Exception {
+        RowViewWindow window = new RowViewWindow();
+        Stage owner = supplyOnFx(() -> {
+            Stage st = new Stage();
+            st.setScene(new Scene(new StackPane(), 300, 200));
+            return st;
+        });
+
+        try {
+            Map<String, Object> row1 = new LinkedHashMap<>();
+            row1.put("id", "first");
+            row1.put("targetKey", "alpha");
+
+            Map<String, Object> row2 = new LinkedHashMap<>();
+            row2.put("id", "second");
+            row2.put("targetKey", "beta");
+
+            runOnFx(() -> {
+                window.openJsonWindow(row1, owner.getScene());
+                window.getFilterField().setText("first");
+                window.openJsonWindow(row2, owner.getScene(), "targetKey");
+            });
+
+            // Wait longer than the 120ms filter debounce
+            Thread.sleep(250);
+
+            String selectedKey = supplyOnFx(() -> {
+                var sel = window.getTreeView().getSelectionModel().getSelectedItem();
+                return sel != null && sel.getValue() != null ? sel.getValue().key() : null;
+            });
+            assertEquals("targetKey", selectedKey, "Debounce must not reset highlightKey selection when switching rows");
+        } finally {
+            runOnFx(() -> {
+                window.closeIfOpen();
+                owner.close();
+            });
+        }
+    }
+
     private static void runOnFx(Runnable action) throws Exception {
         supplyOnFx(() -> {
             action.run();

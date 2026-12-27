@@ -1,12 +1,28 @@
 /* =========================================================
-   theme-light.css — Minimalist light color tokens
+   theme-light.css — Crisp light color tokens
    ========================================================= */
 
 .root {
     -fx-font-family: "Inter", "Segoe UI", "Arial";
     -fx-base: #f4f6f9;
+    -fx-background: -c-surface;
     -fx-background-color: -c-bg;
     -fx-text-fill: -c-text;
+
+    /* Modena global overrides */
+    -fx-control-inner-background: -c-surface;
+    -fx-control-inner-background-alt: -c-surface;
+    -fx-box-border: -c-border;
+    -fx-text-box-border: -c-border-strong;
+    -fx-focus-color: -c-accent-border;
+    -fx-faint-focus-color: transparent;
+    -fx-accent: -c-accent;
+    -fx-selection-bar: -c-accent-row-selected;
+    -fx-selection-bar-non-focused: -c-accent-row-selected;
+    -fx-cell-hover-color: -c-row-hover;
+    -fx-light-text-color: -c-text;
+    -fx-mid-text-color: -c-text-muted;
+    -fx-dark-text-color: -c-text;
 
     /* Surfaces */
     -c-bg: #f4f6f9;
@@ -17,22 +33,22 @@
 
     /* Text */
     -c-text: #111827;
-    -c-text-muted: rgba(17, 24, 39, 0.60);
+    -c-text-muted: #64748b;
 
     /* Borders */
-    -c-border: rgba(17, 24, 39, 0.09);
-    -c-border-strong: rgba(17, 24, 39, 0.16);
+    -c-border: rgba(17, 24, 39, 0.10);
+    -c-border-strong: rgba(17, 24, 39, 0.18);
 
     /* Controls */
-    -c-control: rgba(17, 24, 39, 0.04);
-    -c-control-hover: rgba(17, 24, 39, 0.08);
-    -c-control-pressed: rgba(17, 24, 39, 0.12);
+    -c-control: #f1f5f9;
+    -c-control-hover: #e2e8f0;
+    -c-control-pressed: #cbd5e1;
 
     /* Accent */
     -c-accent: #2563eb;
-    -c-accent-bg: rgba(37, 99, 235, 0.11);
-    -c-accent-hover: rgba(37, 99, 235, 0.19);
-    -c-accent-border: rgba(37, 99, 235, 0.55);
+    -c-accent-bg: rgba(37, 99, 235, 0.12);
+    -c-accent-hover: rgba(37, 99, 235, 0.20);
+    -c-accent-border: #3b82f6;
 
     /* Danger */
     -c-danger: #dc2626;
@@ -42,14 +58,14 @@
     -c-danger-text: #991b1b;
 
     /* Table */
-    -c-table-header: rgba(17, 24, 39, 0.03);
-    -c-row-separator: rgba(17, 24, 39, 0.05);
-    -c-row: transparent;
-    -c-row-hover: rgba(17, 24, 39, 0.04);
+    -c-table-header: #f1f5f9;
+    -c-row-separator: rgba(17, 24, 39, 0.06);
+    -c-row: #ffffff;
+    -c-row-hover: #f8fafc;
     -c-accent-row-selected: rgba(37, 99, 235, 0.12);
 
     /* Shadow */
-    -c-shadow: rgba(0, 0, 0, 0.16);
+    -c-shadow: rgba(15, 23, 42, 0.16);
 
     /* JSON Inspector */
     -c-json-key: #6f42c1;

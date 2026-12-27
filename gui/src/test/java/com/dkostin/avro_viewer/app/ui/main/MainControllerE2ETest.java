@@ -189,6 +189,10 @@ class MainControllerE2ETest {
         assertTrue(cliCmd.contains("--where 'seq > 294'"));
         assertTrue(cliCmd.contains("--limit 500"));
 
+        assertNull(supplyOnFx(() -> harness.scene().lookup("#fileInfoBtn")),
+                "Duplicate Info button should be removed; file badge opens File Info");
+        assertNotNull(supplyOnFx(() -> harness.scene().lookup("#fileBadgeBox")));
+
         // 9. Theme toggle Dark -> Light -> Dark
         assertTrue(supplyOnFx(controller::isDarkTheme));
         runOnFx(() -> harness.themeToggle().fire());
@@ -205,6 +209,211 @@ class MainControllerE2ETest {
         String preview = TableViewWindow.formatCellPreview(longText);
         assertEquals(300, preview.length());
         assertTrue(preview.endsWith("…"));
+
+        List<Integer> hugeList = java.util.stream.IntStream.range(0, 10_000).boxed().toList();
+        String listPreview = TableViewWindow.formatCellPreview(hugeList);
+        assertEquals(300, listPreview.length());
+        assertTrue(listPreview.endsWith("…"));
+    }
+
+    @Test
+    void numericColumnSortsNumericallyRatherThanLexicographically() throws Exception {
+        Schema schema = SchemaBuilder.record("NumericSort").fields()
+                .requiredInt("seq")
+                .endRecord();
+        List<Integer> sorted = supplyOnFx(() -> {
+            javafx.scene.control.TableView<java.util.Map<String, Object>> tv = new javafx.scene.control.TableView<>();
+            TableViewWindow win = new TableViewWindow(tv, new com.dkostin.avro_viewer.app.ui.component.RowViewWindow());
+            win.prepareForStream(schema, 0, null);
+            win.appendRows(List.of(
+                    java.util.Map.of("seq", 100),
+                    java.util.Map.of("seq", 2),
+                    java.util.Map.of("seq", 10),
+                    java.util.Map.of("seq", -5)
+            ));
+            var seqCol = tv.getColumns().get(1);
+            seqCol.setSortType(TableColumn.SortType.ASCENDING);
+            tv.getSortOrder().add(seqCol);
+            tv.sort();
+            return tv.getItems().stream().map(m -> (Integer) m.get("seq")).toList();
+        });
+        assertEquals(List.of(-5, 2, 10, 100), sorted);
+    }
+
+    @Test
+    void sortHandlesNaNInfinityAndMixedUnionTypesWithoutContractViolation() throws Exception {
+        Schema floatSchema = SchemaBuilder.record("FloatSort").fields()
+                .requiredDouble("val")
+                .endRecord();
+
+        List<Double> sortedDoubles = supplyOnFx(() -> {
+            TableView<java.util.Map<String, Object>> tv = new TableView<>();
+            TableViewWindow win = new TableViewWindow(tv, new com.dkostin.avro_viewer.app.ui.component.RowViewWindow());
+            win.prepareForStream(floatSchema, 0, null);
+            List<java.util.Map<String, Object>> rows = new java.util.ArrayList<>();
+            rows.add(java.util.Map.of("val", Double.NaN));
+            rows.add(java.util.Map.of("val", Double.POSITIVE_INFINITY));
+            rows.add(java.util.Map.of("val", 1.5));
+            rows.add(java.util.Map.of("val", Double.NEGATIVE_INFINITY));
+            rows.add(java.util.Map.of("val", -10.0));
+            win.appendRows(rows);
+            var col = tv.getColumns().get(1);
+            col.setSortType(TableColumn.SortType.ASCENDING);
+            tv.getSortOrder().add(col);
+            tv.sort();
+            return tv.getItems().stream().map(m -> (Double) m.get("val")).toList();
+        });
+        assertEquals(Double.NEGATIVE_INFINITY, sortedDoubles.get(0));
+        assertEquals(-10.0, sortedDoubles.get(1));
+        assertEquals(1.5, sortedDoubles.get(2));
+        assertEquals(Double.POSITIVE_INFINITY, sortedDoubles.get(3));
+        assertTrue(Double.isNaN(sortedDoubles.get(4)));
+
+        Schema unionSchema = SchemaBuilder.record("UnionSort").fields()
+                .name("u").type().unionOf().nullType().and().booleanType().and().intType().and().doubleType().and().stringType().endUnion().nullDefault()
+                .endRecord();
+
+        assertDoesNotThrow(() -> supplyOnFx(() -> {
+            TableView<java.util.Map<String, Object>> tv = new TableView<>();
+            TableViewWindow win = new TableViewWindow(tv, new com.dkostin.avro_viewer.app.ui.component.RowViewWindow());
+            win.prepareForStream(unionSchema, 0, null);
+            Object[] values = {null, true, false, 2, 10, 1, "2", "10", Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, "alpha"};
+            List<java.util.Map<String, Object>> rows = new java.util.ArrayList<>();
+            for (int i = 0; i < 48; i++) {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("u", values[i % values.length]);
+                rows.add(m);
+            }
+            win.appendRows(rows);
+            var col = tv.getColumns().get(1);
+            col.setSortType(TableColumn.SortType.ASCENDING);
+            tv.getSortOrder().add(col);
+            tv.sort();
+            return tv.getItems().size();
+        }));
+    }
+
+    @Test
+    void nextMatchesMaxResultsClampAndJsonExportWork(@TempDir Path tempDir) throws Exception {
+        Path dataset = createTaggedDataset(tempDir.resolve("paged_search.avro"), "t", 25);
+        List<String> errors = new CopyOnWriteArrayList<>();
+
+        record Harness(MainController controller, javafx.stage.Stage stage, Scene scene, Button applyBtn, Button nextMatchesBtn, TextField maxResultsField) {}
+        Harness harness = supplyOnFx(() -> {
+            AppContext ctx = new AppContext();
+            AppControllerFactory factory = new AppControllerFactory(ctx);
+            FXMLLoader loader = new FXMLLoader(MainController.class.getResource("/com/dkostin/avro_viewer/app/ui/main.fxml"));
+            loader.setControllerFactory(factory::create);
+            Scene scene = new Scene(loader.load(), 1100, 700);
+            javafx.stage.Stage stage = new javafx.stage.Stage();
+            stage.setScene(scene);
+            stage.show();
+            MainController ctrl = loader.getController();
+            ctrl.initTheme(scene);
+            ctrl.setErrorHandler((title, ex) -> errors.add(title + ": " + ex.getMessage()));
+            return new Harness(
+                    ctrl,
+                    stage,
+                    scene,
+                    (Button) scene.lookup("#applyBtn"),
+                    (Button) scene.lookup("#nextMatchesBtn"),
+                    (TextField) scene.lookup("#maxResultsField")
+            );
+        });
+
+        try {
+            MainController ctrl = harness.controller();
+            runOnFx(() -> ctrl.openFilePath(dataset));
+            awaitUntil(() -> !supplyOnFx(ctrl::isOperationRunning), 10_000);
+
+            // Max results clamps > 100000 and normalizes "0" -> "1" repeatedly
+            runOnFx(() -> harness.maxResultsField().setText("250000"));
+            assertEquals("100000", supplyOnFx(() -> harness.maxResultsField().getText()));
+
+            runOnFx(() -> {
+                harness.maxResultsField().setText("0");
+                harness.maxResultsField().fireEvent(new javafx.event.ActionEvent());
+            });
+            assertEquals("1", supplyOnFx(() -> harness.maxResultsField().getText()));
+
+            runOnFx(() -> {
+                harness.maxResultsField().setText("0");
+                harness.maxResultsField().fireEvent(new javafx.event.ActionEvent());
+            });
+            assertEquals("1", supplyOnFx(() -> harness.maxResultsField().getText()));
+
+            // Resumable search with maxResults=10 and Next 10 ›
+            runOnFx(() -> {
+                harness.maxResultsField().setText("10");
+                ctrl.getFiltersUi().setSingleFilter("seq", MatchOperation.GREATER_THAN, "-1");
+                harness.applyBtn().fire();
+            });
+            awaitUntil(() -> !supplyOnFx(ctrl::isOperationRunning)
+                    && supplyOnFx(() -> ctrl.getTable().getItems().size() == 10), 10_000);
+            assertTrue(supplyOnFx(() -> harness.nextMatchesBtn().isVisible()));
+            assertEquals(0, supplyOnFx(() -> ctrl.getTable().getItems().getFirst().get("seq")));
+
+            runOnFx(() -> harness.nextMatchesBtn().fire());
+            awaitUntil(() -> !supplyOnFx(ctrl::isOperationRunning)
+                    && Integer.valueOf(10).equals(supplyOnFx(() -> ctrl.getTable().getItems().getFirst().get("seq"))), 10_000);
+            assertEquals(10, supplyOnFx(() -> ctrl.getTable().getItems().size()));
+
+            // JSON export (array & jsonl) + cancel safety
+            var snapshot = supplyOnFx(() -> {
+                var ctxField = ctrl.getClass().getDeclaredField("exportFacade");
+                ctxField.setAccessible(true);
+                var facade = (com.dkostin.avro_viewer.app.service.api.ExportFacade) ctxField.get(ctrl);
+                return facade.captureExportSnapshot(new java.util.ArrayList<>(ctrl.getTable().getItems()));
+            });
+
+            Path outJson = tempDir.resolve("export.json");
+            CountDownLatch jsonDone = new CountDownLatch(1);
+            runOnFx(() -> ctrl.startJsonExport(outJson, snapshot, com.dkostin.avro_viewer.app.domain.model.ExportScope.ALL_MATCHING, false, jsonDone::countDown));
+            assertTrue(jsonDone.await(10, TimeUnit.SECONDS));
+            var jsonRoot = tools.jackson.databind.json.JsonMapper.builder().build().readTree(java.nio.file.Files.readString(outJson));
+            assertTrue(jsonRoot.isArray());
+            assertEquals(25, jsonRoot.size());
+
+            Path outJsonl = tempDir.resolve("export.jsonl");
+            CountDownLatch jsonlDone = new CountDownLatch(1);
+            runOnFx(() -> ctrl.startJsonExport(outJsonl, snapshot, com.dkostin.avro_viewer.app.domain.model.ExportScope.ALL_MATCHING, true, jsonlDone::countDown));
+            assertTrue(jsonlDone.await(10, TimeUnit.SECONDS));
+            assertEquals(25, java.nio.file.Files.readAllLines(outJsonl).size());
+
+            // Cancellation never triggers errorHandler
+            Path outCancel = tempDir.resolve("cancel.json");
+            CountDownLatch cancelDone = new CountDownLatch(1);
+            runOnFx(() -> {
+                ctrl.startJsonExport(outCancel, snapshot, com.dkostin.avro_viewer.app.domain.model.ExportScope.ALL_MATCHING, false, cancelDone::countDown);
+                ctrl.cancelActiveJsonExport();
+            });
+            assertTrue(cancelDone.await(10, TimeUnit.SECONDS));
+            assertTrue(errors.isEmpty(), "Unexpected errors: " + errors);
+        } finally {
+            runOnFx(() -> {
+                harness.controller().shutdown();
+                harness.stage().close();
+            });
+        }
+    }
+
+    @Test
+    void nextScannedOffsetNeverRollsBackWhenStoppedDuringSkip() {
+        var stoppedDuringSkip = new com.dkostin.avro_viewer.app.domain.model.SearchResult(
+                null, List.of(), com.dkostin.avro_viewer.app.domain.model.StopReason.USER_STOPPED, 2000L, 0.4);
+        assertEquals(5000L, MainController.nextScannedOffset(5000L, stoppedDuringSkip));
+
+        var stoppedAfterProgress = new com.dkostin.avro_viewer.app.domain.model.SearchResult(
+                null, List.of(), com.dkostin.avro_viewer.app.domain.model.StopReason.USER_STOPPED, 6200L, 0.7);
+        assertEquals(6200L, MainController.nextScannedOffset(5000L, stoppedAfterProgress));
+
+        var completedAtEof = new com.dkostin.avro_viewer.app.domain.model.SearchResult(
+                null, List.of(), com.dkostin.avro_viewer.app.domain.model.StopReason.COMPLETED, 4800L, 1.0);
+        assertEquals(4800L, MainController.nextScannedOffset(5000L, completedAtEof));
+
+        var maxResults = new com.dkostin.avro_viewer.app.domain.model.SearchResult(
+                null, List.of(), com.dkostin.avro_viewer.app.domain.model.StopReason.MAX_RESULTS, 5400L, 0.6);
+        assertEquals(5400L, MainController.nextScannedOffset(5000L, maxResults));
     }
 
     @Test

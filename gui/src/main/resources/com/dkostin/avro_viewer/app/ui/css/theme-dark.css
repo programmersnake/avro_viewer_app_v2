@@ -1,38 +1,54 @@
 /* =========================================================
-   theme-dark.css — Minimalist dark color tokens
+   theme-dark.css — Cohesive deep slate dark color tokens
    ========================================================= */
 
 .root {
     -fx-font-family: "Inter", "Segoe UI", "Arial";
-    -fx-base: #1b1f27;
+    -fx-base: #151a23;
+    -fx-background: -c-surface;
     -fx-background-color: -c-bg;
     -fx-text-fill: -c-text;
 
+    /* Modena global overrides (prevents washed-out grey popups, cells & dividers) */
+    -fx-control-inner-background: -c-surface;
+    -fx-control-inner-background-alt: -c-surface;
+    -fx-box-border: -c-border;
+    -fx-text-box-border: -c-border-strong;
+    -fx-focus-color: -c-accent-border;
+    -fx-faint-focus-color: transparent;
+    -fx-accent: -c-accent;
+    -fx-selection-bar: -c-accent-row-selected;
+    -fx-selection-bar-non-focused: -c-accent-row-selected;
+    -fx-cell-hover-color: -c-row-hover;
+    -fx-light-text-color: -c-text;
+    -fx-mid-text-color: -c-text-muted;
+    -fx-dark-text-color: -c-text;
+
     /* Surfaces */
-    -c-bg: #161920;
-    -c-surface: #1d212b;
-    -c-surface-2: #191c24;
-    -c-menu-surface: #222734;
-    -c-group-bg: rgba(255, 255, 255, 0.025);
+    -c-bg: #0f1218;
+    -c-surface: #151a23;
+    -c-surface-2: #11151d;
+    -c-menu-surface: #1a212e;
+    -c-group-bg: rgba(148, 163, 184, 0.05);
 
     /* Text */
-    -c-text: #e6e9ef;
-    -c-text-muted: rgba(230, 233, 239, 0.62);
+    -c-text: #eef2f7;
+    -c-text-muted: #94a3b8;
 
     /* Borders */
-    -c-border: rgba(255, 255, 255, 0.08);
-    -c-border-strong: rgba(255, 255, 255, 0.14);
+    -c-border: rgba(148, 163, 184, 0.14);
+    -c-border-strong: rgba(148, 163, 184, 0.25);
 
     /* Controls */
-    -c-control: rgba(255, 255, 255, 0.055);
-    -c-control-hover: rgba(255, 255, 255, 0.10);
-    -c-control-pressed: rgba(255, 255, 255, 0.15);
+    -c-control: #1c2330;
+    -c-control-hover: #242d3d;
+    -c-control-pressed: #2c374b;
 
     /* Accent */
     -c-accent: #60a5fa;
-    -c-accent-bg: rgba(96, 165, 250, 0.18);
-    -c-accent-hover: rgba(96, 165, 250, 0.28);
-    -c-accent-border: rgba(96, 165, 250, 0.65);
+    -c-accent-bg: rgba(59, 130, 246, 0.22);
+    -c-accent-hover: rgba(59, 130, 246, 0.34);
+    -c-accent-border: #3b82f6;
 
     /* Danger */
     -c-danger: #f87171;
@@ -42,14 +58,14 @@
     -c-danger-text: #fecaca;
 
     /* Table */
-    -c-table-header: rgba(255, 255, 255, 0.035);
-    -c-row-separator: rgba(255, 255, 255, 0.045);
-    -c-row: transparent;
-    -c-row-hover: rgba(255, 255, 255, 0.045);
-    -c-accent-row-selected: rgba(96, 165, 250, 0.18);
+    -c-table-header: #19202c;
+    -c-row-separator: rgba(148, 163, 184, 0.08);
+    -c-row: #151a23;
+    -c-row-hover: #1e2634;
+    -c-accent-row-selected: rgba(59, 130, 246, 0.24);
 
     /* Shadow */
-    -c-shadow: rgba(0, 0, 0, 0.45);
+    -c-shadow: rgba(0, 0, 0, 0.55);
 
     /* JSON Inspector */
     -c-json-key: #d2a8ff;

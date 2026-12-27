@@ -40,7 +40,8 @@ public class FieldPathPicker {
 
         this.comboBox = new ComboBox<>(filteredList);
         this.comboBox.setEditable(true);
-        this.comboBox.setPrefWidth(210);
+        this.comboBox.setPrefWidth(260);
+        this.comboBox.setMinWidth(200);
 
         setupConverter();
         setupCellFactory();
@@ -150,19 +151,21 @@ public class FieldPathPicker {
 
                 if (item.wildcard()) {
                     Label nameLabel = new Label("* (All Fields)");
-                    nameLabel.getStyleClass().add("strong");
+                    nameLabel.getStyleClass().add("picker-leaf");
                     cellBox.getChildren().add(nameLabel);
                 } else {
                     String fieldName = item.fieldName();
                     int lastDot = fieldName.lastIndexOf('.');
                     if (lastDot >= 0) {
                         Label prefixLabel = new Label(fieldName.substring(0, lastDot + 1));
-                        prefixLabel.getStyleClass().add("muted");
+                        prefixLabel.getStyleClass().add("picker-prefix");
 
                         Label leafLabel = new Label(fieldName.substring(lastDot + 1));
+                        leafLabel.getStyleClass().add("picker-leaf");
                         cellBox.getChildren().addAll(prefixLabel, leafLabel);
                     } else {
                         Label nameLabel = new Label(fieldName);
+                        nameLabel.getStyleClass().add("picker-leaf");
                         cellBox.getChildren().add(nameLabel);
                     }
 
@@ -171,7 +174,7 @@ public class FieldPathPicker {
                         HBox.setHgrow(spacer, Priority.ALWAYS);
 
                         Label typeLabel = new Label(item.typeDisplay());
-                        typeLabel.getStyleClass().add("caption");
+                        typeLabel.getStyleClass().add("picker-type-badge");
 
                         cellBox.getChildren().addAll(spacer, typeLabel);
                     }
@@ -228,6 +231,16 @@ public class FieldPathPicker {
             String text = editor.getText();
             if (text == null || text.isBlank() || (getValue() != null && text.equals(comboBox.getConverter().toString(getValue())))) {
                 filteredList.setPredicate(_ -> true);
+            }
+        });
+
+        // Give nested dot-paths and type badges ample horizontal breathing room
+        comboBox.setOnShown(_ -> {
+            if (comboBox.getSkin() instanceof javafx.scene.control.skin.ComboBoxListViewSkin<?> skin
+                    && skin.getPopupContent() instanceof ListView<?> listView) {
+                double targetWidth = Math.max(460.0, comboBox.getWidth());
+                listView.setMinWidth(targetWidth);
+                listView.setPrefWidth(targetWidth);
             }
         });
     }

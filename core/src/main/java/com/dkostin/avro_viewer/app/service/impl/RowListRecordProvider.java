@@ -1,7 +1,9 @@
 package com.dkostin.avro_viewer.app.service.impl;
 
+import com.dkostin.avro_viewer.app.config.FlatteningConfig;
 import com.dkostin.avro_viewer.app.service.api.RecordProvider;
 import com.dkostin.avro_viewer.app.util.JsonSerializer;
+import com.dkostin.avro_viewer.app.util.StructuralFlatteningEngine;
 
 import java.util.Iterator;
 import java.util.List;
@@ -26,11 +28,20 @@ public class RowListRecordProvider implements RecordProvider {
 
     @Override
     public String nextJsonRecord() {
+        return JsonSerializer.toCompactJson(nextRecordMap());
+    }
+
+    @Override
+    public Map<String, Object> nextRecordMap() {
         if (!hasNext()) {
             throw new NoSuchElementException("No more records available");
         }
-        Map<String, Object> row = iterator.next();
-        return JsonSerializer.toCompactJson(row);
+        return iterator.next();
+    }
+
+    @Override
+    public Map<String, String> nextFlattenedRecord(FlatteningConfig config) {
+        return StructuralFlatteningEngine.flattenMap(nextRecordMap(), config);
     }
 
     @Override

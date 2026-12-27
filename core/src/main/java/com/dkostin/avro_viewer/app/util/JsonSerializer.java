@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.StreamWriteFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.SerializationFeature;
@@ -12,8 +13,11 @@ import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 
+import java.io.IOException;
+import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -63,7 +67,7 @@ public final class JsonSerializer {
         }
     }
 
-    public static void writeJsonSafe(java.io.Writer writer, Object object) {
+    public static void writeJsonSafe(Writer writer, Object object) {
         try {
             MAPPER.writeValue(writer, toSerializable(object));
         } catch (JacksonException e) {
@@ -71,7 +75,7 @@ public final class JsonSerializer {
         }
     }
 
-    public static void writeCompactJson(java.io.Writer writer, Object object) {
+    public static void writeCompactJson(Writer writer, Object object) {
         try {
             COMPACT_MAPPER.writeValue(writer, toSerializable(object));
         } catch (JacksonException e) {
@@ -80,18 +84,75 @@ public final class JsonSerializer {
     }
 
     /**
-     * Converts container types (e.g. JavaFX ObservableList, custom Map impls) to standard
-     * Java collections that Jackson can serialize without module-system reflection issues.
-     * Also applies a defensive fallback for any non-standard leaf types that might have
-     * slipped through AvroNormalizer.
+     * Opens a streaming JSON array writer backed by {@link Writer} so large exports
+     * emit records in O(1) memory without buffering the entire result list.
+     */
+    public static JsonArrayStreamWriter openJsonArrayWriter(Writer writer, boolean pretty) throws IOException {
+        return new JsonArrayStreamWriter(writer, pretty);
+    }
+
+    public static final class JsonArrayStreamWriter implements AutoCloseable {
+        private final Writer writer;
+        private final ObjectMapper mapper;
+        private final boolean pretty;
+        private boolean started = false;
+        private boolean hasItems = false;
+        private boolean closed = false;
+
+        private JsonArrayStreamWriter(Writer writer, boolean pretty) {
+            this.writer = writer;
+            this.mapper = pretty ? MAPPER : COMPACT_MAPPER;
+            this.pretty = pretty;
+        }
+
+        public void writeElement(Object item) throws IOException {
+            if (!started) {
+                writer.write('[');
+                if (pretty) {
+                    writer.write('\n');
+                }
+                started = true;
+            }
+            if (hasItems) {
+                writer.write(pretty ? ",\n" : ",");
+            }
+            try {
+                writer.write(mapper.writeValueAsString(toSerializable(item)));
+            } catch (JacksonException e) {
+                throw new IllegalStateException("Failed to serialize element to JSON", e);
+            }
+            hasItems = true;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (!started) {
+                writer.write("[]");
+            } else {
+                if (pretty) {
+                    writer.write('\n');
+                }
+                writer.write(']');
+            }
+        }
+    }
+
+    /**
+     * Converts container types (e.g. JavaFX ObservableList, custom Map impls, Java records)
+     * to standard Java collections that Jackson can serialize without module-system reflection
+     * issues. Fast-paths already-clean JDK trees with zero allocation.
      */
     private static Object toSerializable(Object object) {
-        if (object == null) {
-            return null;
+        if (object == null || isDirectlySerializable(object)) {
+            return object;
         }
 
         if (object instanceof Map<?, ?> map) {
-            Map<String, Object> out = new LinkedHashMap<>(map.size());
+            Map<String, Object> out = LinkedHashMap.newLinkedHashMap(map.size());
             for (var e : map.entrySet()) {
                 out.put(String.valueOf(e.getKey()), toSerializable(e.getValue()));
             }
@@ -104,11 +165,6 @@ public final class JsonSerializer {
                 list.add(toSerializable(item));
             }
             return list;
-        }
-
-        // Standard Jackson-serializable leaf types — pass through
-        if (object instanceof String || object instanceof Number || object instanceof Boolean) {
-            return object;
         }
 
         // Convert Java records cleanly into maps to avoid JPMS reflection issues
@@ -126,9 +182,48 @@ public final class JsonSerializer {
         }
 
         // Defensive fallback: stringify any non-standard types that Jackson can't handle natively
-        // (e.g. Avro GenericEnumSymbol, Utf8, or other types AvroNormalizer didn't fully convert)
         log.debug("toSerializable: converting unknown type {} to String via valueOf()", object.getClass().getName());
         return String.valueOf(object);
     }
 
+    private static boolean isDirectlySerializable(Object object) {
+        if (object == null || object instanceof String || object instanceof Number
+                || object instanceof Boolean || object instanceof JsonNode) {
+            return true;
+        }
+        Class<?> cls = object.getClass();
+        if (cls == LinkedHashMap.class || cls == HashMap.class) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) object).entrySet()) {
+                if (!(entry.getKey() instanceof String) || !isDirectlySerializable(entry.getValue())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (cls == ArrayList.class) {
+            for (Object item : (Collection<?>) object) {
+                if (!isDirectlySerializable(item)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (object instanceof Map<?, ?> map && "java.util".equals(cls.getPackageName())) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (!(entry.getKey() instanceof String) || !isDirectlySerializable(entry.getValue())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (object instanceof Collection<?> coll && "java.util".equals(cls.getPackageName())) {
+            for (Object item : coll) {
+                if (!isDirectlySerializable(item)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
 }

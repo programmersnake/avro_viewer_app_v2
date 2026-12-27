@@ -84,6 +84,16 @@
 
 .file-badge:hover {
     -fx-background-color: -c-control-hover;
+    -fx-border-color: -c-border-strong;
+}
+
+.file-badge:focused {
+    -fx-border-color: -c-accent-border;
+}
+
+.file-badge-icon {
+    -fx-font-size: 12px;
+    -fx-text-fill: -c-accent;
 }
 
 .file-badge-name {
@@ -127,6 +137,87 @@
 
 .text-field:focused, .combo-box-base:focused {
     -fx-border-color: -c-accent-border;
+}
+
+/* Unified ComboBox (editable and non-editable) */
+.combo-box-base > .list-cell {
+    -fx-text-fill: -c-text;
+    -fx-background-color: transparent;
+}
+
+.combo-box-base:editable > .text-field {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-background-insets: 0;
+    -fx-text-fill: -c-text;
+    -fx-prompt-text-fill: -c-text-muted;
+}
+
+.combo-box-base:editable > .text-field:hover {
+    -fx-background-color: transparent;
+}
+
+.combo-box-base > .arrow-button {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+
+.combo-box-base > .arrow-button > .arrow {
+    -fx-background-color: -c-text-muted;
+}
+
+.combo-box-base:hover > .arrow-button > .arrow,
+.combo-box-base:focused > .arrow-button > .arrow {
+    -fx-background-color: -c-text;
+}
+
+/* ComboBox Dropdown Popup (FieldPathPicker & dropdowns) */
+.combo-box-popup > .list-view {
+    -fx-background-color: -c-menu-surface;
+    -fx-border-color: -c-border-strong;
+    -fx-border-width: 1;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 4;
+    -fx-effect: dropshadow(gaussian, -c-shadow, 16, 0.18, 0, 6);
+}
+
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell {
+    -fx-background-color: transparent;
+    -fx-text-fill: -c-text;
+    -fx-padding: 6 10 6 10;
+    -fx-background-radius: 5;
+}
+
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:hover {
+    -fx-background-color: -c-row-hover;
+    -fx-text-fill: -c-text;
+}
+
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected,
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected:hover {
+    -fx-background-color: -c-accent-bg;
+    -fx-text-fill: -c-text;
+}
+
+.picker-prefix {
+    -fx-text-fill: -c-text-muted;
+}
+
+.picker-leaf {
+    -fx-text-fill: -c-text;
+    -fx-font-weight: 600;
+}
+
+.picker-type-badge {
+    -fx-font-family: monospace;
+    -fx-font-size: 10.5px;
+    -fx-text-fill: -c-accent;
+    -fx-background-color: -c-control;
+    -fx-border-color: -c-border;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+    -fx-padding: 1 6 1 6;
 }
 
 .text-area {
@@ -240,7 +331,7 @@
     -fx-padding: 0 6 0 6;
 }
 
-/* ---------- Context Menu ---------- */
+/* ---------- Context Menu & Tooltip ---------- */
 
 .context-menu {
     -fx-background-color: -c-menu-surface;
@@ -248,6 +339,7 @@
     -fx-padding: 4;
     -fx-border-color: -c-border-strong;
     -fx-border-radius: 8;
+    -fx-effect: dropshadow(gaussian, -c-shadow, 14, 0.16, 0, 4);
 }
 
 .menu-item {
@@ -265,10 +357,91 @@
     -fx-background-color: -c-accent-bg;
 }
 
+.tooltip {
+    -fx-background-color: -c-menu-surface;
+    -fx-text-fill: -c-text;
+    -fx-border-color: -c-border-strong;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-font-size: 11px;
+    -fx-padding: 5 8 5 8;
+    -fx-effect: dropshadow(gaussian, -c-shadow, 10, 0.14, 0, 3);
+}
+
+/* ---------- Dialogs & Alerts ---------- */
+
+.dialog-pane {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-border;
+}
+
+.dialog-pane > .header-panel {
+    -fx-background-color: -c-surface-2;
+    -fx-border-color: -c-border;
+    -fx-border-width: 0 0 1 0;
+}
+
+.dialog-pane .label {
+    -fx-text-fill: -c-text;
+}
+
+.dialog-pane > .button-bar > .container {
+    -fx-background-color: -c-surface-2;
+    -fx-border-color: -c-border;
+    -fx-border-width: 1 0 0 0;
+}
+
+/* ---------- SplitPane & ScrollBars ---------- */
+
+.split-pane {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.split-pane > .split-pane-divider {
+    -fx-background-color: -c-border;
+    -fx-padding: 0 1 0 0;
+}
+
+.scroll-bar {
+    -fx-background-color: transparent;
+}
+
+.scroll-bar .track {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+
+.scroll-bar .thumb {
+    -fx-background-color: -c-border-strong;
+    -fx-background-radius: 999;
+}
+
+.scroll-bar .thumb:hover {
+    -fx-background-color: -c-text-muted;
+}
+
+.scroll-bar .increment-button,
+.scroll-bar .decrement-button {
+    -fx-padding: 0;
+    -fx-background-color: transparent;
+}
+
+.scroll-bar .increment-arrow,
+.scroll-bar .decrement-arrow {
+    -fx-shape: "";
+    -fx-padding: 0;
+}
+
+.virtual-flow > .corner {
+    -fx-background-color: transparent;
+}
+
 /* ---------- TableView & TreeTableView ---------- */
 
 .table-view, .tree-table-view {
-    -fx-background-color: transparent;
+    -fx-background-color: -c-surface;
+    -fx-table-cell-border-color: -c-row-separator;
     -fx-border-color: -c-border;
     -fx-border-width: 1;
     -fx-border-radius: 8;
@@ -281,6 +454,17 @@
     -fx-background-radius: 8 8 0 0;
 }
 
+.table-view .column-header,
+.tree-table-view .column-header,
+.table-view .filler,
+.tree-table-view .filler,
+.table-view .show-hide-columns-button,
+.tree-table-view .show-hide-columns-button {
+    -fx-background-color: -c-table-header;
+    -fx-border-color: transparent -c-row-separator -c-border transparent;
+    -fx-size: 32px;
+}
+
 .table-view .column-header .label,
 .tree-table-view .column-header .label {
     -fx-text-fill: -c-text;
@@ -291,6 +475,7 @@
 .table-view .table-cell,
 .tree-table-view .tree-table-cell {
     -fx-text-fill: -c-text;
+    -fx-border-color: transparent -c-row-separator transparent transparent;
 }
 
 .row-index-cell {
@@ -300,8 +485,18 @@
 }
 
 .table-row-cell, .tree-table-row-cell {
+    -fx-background-color: -c-surface;
+    -fx-border-color: transparent transparent -c-row-separator transparent;
+}
+
+.table-row-cell:empty, .tree-table-row-cell:empty {
     -fx-background-color: transparent;
-    -fx-border-color: -c-row-separator;
+    -fx-border-color: transparent;
+}
+
+.table-row-cell:empty .table-cell,
+.tree-table-row-cell:empty .tree-table-cell {
+    -fx-border-color: transparent;
 }
 
 .table-row-cell:filled, .tree-table-row-cell:filled {
@@ -322,6 +517,15 @@
 .tree-table-row-cell:selected .tree-table-cell,
 .tree-table-row-cell:focused .tree-table-cell {
     -fx-text-fill: -c-text;
+}
+
+.tree-table-row-cell .tree-disclosure-node .arrow {
+    -fx-background-color: -c-text-muted;
+}
+
+.tree-table-row-cell:hover .tree-disclosure-node .arrow,
+.tree-table-row-cell:selected .tree-disclosure-node .arrow {
+    -fx-background-color: -c-text;
 }
 
 .empty-state {
@@ -380,7 +584,7 @@
 /* ---------- TreeView & JSON Syntax ---------- */
 
 .tree-view {
-    -fx-background-color: transparent;
+    -fx-background-color: -c-surface;
 }
 
 .tree-cell {
@@ -399,13 +603,8 @@
     -fx-text-fill: -c-text;
 }
 
-.tree-view > .virtual-flow > .scroll-bar:horizontal {
-    -fx-opacity: 0;
-    -fx-padding: 0;
-}
-
 .tree-cell .tree-disclosure-node .arrow {
-    -fx-background-color: derive(-c-text, -50%);
+    -fx-background-color: -c-text-muted;
 }
 
 .tree-cell:hover .tree-disclosure-node .arrow,

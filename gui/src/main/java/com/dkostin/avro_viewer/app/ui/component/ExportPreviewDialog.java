@@ -125,6 +125,7 @@ public class ExportPreviewDialog {
     private boolean samplesDirty = true;
     private boolean flattenDirty = true;
     private boolean noSamples = false;
+    private String lastClickedPreviewColumn;
     private Task<PreviewResult> activePreviewTask;
     private Task<Void> activeExportTask;
     private boolean updatingControls = false;
@@ -149,6 +150,13 @@ public class ExportPreviewDialog {
 
     public boolean isShowing() {
         return stage != null && stage.isShowing();
+    }
+
+    public void closeIfOpen() {
+        cancelRunningTasks();
+        if (stage != null && stage.isShowing()) {
+            stage.close();
+        }
     }
 
     /** Returns the currently selected columns in display/export order. */
@@ -189,6 +197,9 @@ public class ExportPreviewDialog {
         }
         boolean changed = selected ? deselectedColumns.remove(columnOrGroup) : deselectedColumns.add(columnOrGroup);
         if (changed) {
+            if (!selected && columnOrGroup.equals(lastClickedPreviewColumn)) {
+                lastClickedPreviewColumn = null;
+            }
             updateColumnCountersOnly();
             markDirty(false, false);
         }
@@ -869,22 +880,16 @@ public class ExportPreviewDialog {
             ContextMenu menu = new ContextMenu();
             MenuItem copyCell = new MenuItem("Copy Cell Value");
             copyCell.setOnAction(_ -> {
-                TablePosition<?, ?> pos = previewTable.getFocusModel().getFocusedCell();
-                if (!row.isEmpty() && pos != null && pos.getTableColumn() != null) {
-                    String colName = pos.getTableColumn().getText();
-                    if (!"#".equals(colName)) {
-                        copyText(row.getItem().getOrDefault(colName, ""));
-                    }
+                String colName = previewClickedColumn();
+                if (!row.isEmpty() && colName != null && !"#".equals(colName)) {
+                    copyText(row.getItem().getOrDefault(colName, ""));
                 }
             });
             MenuItem copyHeader = new MenuItem("Copy Column Name");
             copyHeader.setOnAction(_ -> {
-                TablePosition<?, ?> pos = previewTable.getFocusModel().getFocusedCell();
-                if (pos != null && pos.getTableColumn() != null) {
-                    String colName = pos.getTableColumn().getText();
-                    if (!"#".equals(colName)) {
-                        copyText(colName);
-                    }
+                String colName = previewClickedColumn();
+                if (colName != null && !"#".equals(colName)) {
+                    copyText(colName);
                 }
             });
             menu.getItems().addAll(copyCell, copyHeader);
@@ -1054,6 +1059,9 @@ public class ExportPreviewDialog {
                 deselectedColumns.add(entry.getKey());
             }
         }
+        if (lastClickedPreviewColumn != null && deselectedColumns.contains(lastClickedPreviewColumn)) {
+            lastClickedPreviewColumn = null;
+        }
     }
 
     private void updateColumnCountersOnly() {
@@ -1105,6 +1113,7 @@ public class ExportPreviewDialog {
         int rowCount = result.flattened().rows().size();
 
         if (selectedCount == 0) {
+            lastClickedPreviewColumn = null;
             previewTable.getColumns().clear();
             previewTable.getItems().clear();
             previewTable.setPlaceholder(new Label("No columns selected"));
@@ -1129,6 +1138,7 @@ public class ExportPreviewDialog {
     private void updatePreviewTableAtomic(List<Map<String, String>> rows,
                                           List<String> headers,
                                           Map<String, Double> precomputedWidths) {
+        lastClickedPreviewColumn = null;
         List<TableColumn<Map<String, String>, String>> cols = new ArrayList<>(headers.size() + 1);
 
         TableColumn<Map<String, String>, String> idxCol = new TableColumn<>("#");
@@ -1139,6 +1149,8 @@ public class ExportPreviewDialog {
         idxCol.setCellFactory(_ -> new TableCell<>() {
             {
                 getStyleClass().add("row-index-cell");
+                setOnMousePressed(_ -> lastClickedPreviewColumn = null);
+                setOnContextMenuRequested(_ -> lastClickedPreviewColumn = null);
             }
 
             @Override
@@ -1157,11 +1169,34 @@ public class ExportPreviewDialog {
             col.setCellValueFactory(data -> new ReadOnlyStringWrapper(
                     TableViewWindow.formatCellPreview(data.getValue().get(header))
             ));
+            col.setCellFactory(_ -> new TableCell<>() {
+                {
+                    setOnMousePressed(_ -> lastClickedPreviewColumn = header);
+                    setOnContextMenuRequested(_ -> lastClickedPreviewColumn = header);
+                }
+
+                @Override
+                protected void updateItem(String item, boolean empty) {
+                    super.updateItem(item, empty);
+                    setText(empty ? null : item);
+                }
+            });
             cols.add(col);
         }
 
         previewTable.getColumns().setAll(cols);
         previewTable.getItems().setAll(rows);
+    }
+
+    private String previewClickedColumn() {
+        if (lastClickedPreviewColumn != null && !"#".equals(lastClickedPreviewColumn)) {
+            return lastClickedPreviewColumn;
+        }
+        TablePosition<?, ?> pos = previewTable.getFocusModel().getFocusedCell();
+        if (pos != null && pos.getTableColumn() != null) {
+            return pos.getTableColumn().getText();
+        }
+        return null;
     }
 
     private static FlattenResult flattenSamples(List<String> samples,
@@ -1220,9 +1255,11 @@ public class ExportPreviewDialog {
         fc.setTitle("Save CSV Export");
         fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV files (*.csv)", "*.csv"));
         fc.setInitialFileName("export-" + currentSnapshot.fileNameSuffix(scope) + ".csv");
+        preferences.getLastDirectory().ifPresent(dir -> fc.setInitialDirectory(dir.toFile()));
 
         File outFile = fc.showSaveDialog(stage);
         if (outFile == null) return;
+        preferences.setLastDirectory(outFile.toPath().getParent());
 
         exportToPath(outFile.toPath(), null);
     }

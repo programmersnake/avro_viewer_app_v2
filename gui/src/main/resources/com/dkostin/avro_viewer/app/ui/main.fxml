@@ -22,12 +22,10 @@
             <Button fx:id="reloadBtn" text="↻" onAction="#onReloadFile" styleClass="btn, btn-icon" disable="true">
                 <tooltip><Tooltip text="Reload current file (F5)"/></tooltip>
             </Button>
-            <Button fx:id="fileInfoBtn" text="Info" onAction="#onFileInfo" styleClass="btn" disable="true">
-                <tooltip><Tooltip text="Schema, fields, and file metadata (Shortcut+I)"/></tooltip>
-            </Button>
 
             <HBox fx:id="fileBadgeBox" spacing="8" alignment="CENTER_LEFT" styleClass="file-badge"
-                  onMouseClicked="#onFileInfo" visible="false" managed="false">
+                  onMouseClicked="#onFileInfo" focusTraversable="true" visible="false" managed="false">
+                <Label text="ⓘ" styleClass="file-badge-icon"/>
                 <Label fx:id="fileNameBadge" styleClass="file-badge-name"/>
                 <Label fx:id="fileMetaBadge" styleClass="file-badge-meta"/>
             </HBox>
@@ -111,6 +109,7 @@
                 <Label fx:id="pageTotalLabel" styleClass="caption" visible="false" managed="false"/>
             </HBox>
             <Label fx:id="pageLabel" text="Page 1" styleClass="caption" visible="false" managed="false"/>
+            <Button fx:id="nextMatchesBtn" text="Next matches ›" onAction="#onLoadNextMatches" styleClass="btn" visible="false" managed="false"/>
             <Button fx:id="nextBtn" text="Next ›" onAction="#onNextPage" styleClass="btn" disable="true"/>
 
             <Separator orientation="VERTICAL"/>

@@ -83,14 +83,4 @@ public record ViewerState(
     public boolean isSearchMode() {
         return mode == ViewMode.SEARCH;
     }
-
-    // Compatibility getters
-    public Path getFile() { return file; }
-    public Schema getSchema() { return schema; }
-    public int getPageIndex() { return pageIndex; }
-    public int getPageSize() { return pageSize; }
-    public boolean isHasNext() { return hasNext; }
-    public ViewMode getMode() { return mode; }
-    public List<FilterGroup> getGroups() { return groups; }
-    public int getMaxResults() { return maxResults; }
 }

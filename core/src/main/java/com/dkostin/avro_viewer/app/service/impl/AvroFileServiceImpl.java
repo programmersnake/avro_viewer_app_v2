@@ -11,6 +11,7 @@ import org.apache.avro.Schema;
 import org.apache.avro.file.DataFileConstants;
 import org.apache.avro.file.DataFileReader;
 import org.apache.avro.file.SeekableFileInput;
+import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericDatumReader;
 import org.apache.avro.generic.GenericRecord;
 
@@ -27,24 +28,27 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
  * Concurrency-safe Avro reader service supporting:
- * - Sequential paging with LRU page cache and block-index seek optimization
+ * - Stateless block-indexed paging with bounded LRU cache of normalized rows
  * - Progressive batch streaming for instant UI feedback on large files
- * - Single-flight block counting without cross-file cache corruption or UI thread lock contention
+ * - Resumable streaming search with single-flight block counting and identity-keyed caching
  */
 @RequiredArgsConstructor
 public class AvroFileServiceImpl implements AvroFileService {
 
     private static final int DEFAULT_PAGE_CACHE_SIZE = 6;
     private static final int DEFAULT_BLOCK_CACHE_SIZE = 8;
+    private static final long MAX_CACHED_PAGE_BYTES = 16L * 1024L * 1024L;
 
     private static final int FIRST_BATCH_SIZE = 15;
     private static final long FIRST_BATCH_NANOS = 15_000_000L;
@@ -56,48 +60,16 @@ public class AvroFileServiceImpl implements AvroFileService {
     private final Object lock = new Object();
     private final Object blockCacheLock = new Object();
 
-    private final LruCache<PageKey, Page> pageCache = new LruCache<>(DEFAULT_PAGE_CACHE_SIZE);
+    private final LruCache<PageKey, CachedPage> pageCache = new LruCache<>(DEFAULT_PAGE_CACHE_SIZE);
     private final LruCache<FileIdentity, BlockIndex> blockIndexCache = new LruCache<>(DEFAULT_BLOCK_CACHE_SIZE);
-    private final ConcurrentHashMap<Path, Long> knownCountsByPath = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<FileIdentity, CompletableFuture<BlockIndex>> inFlightScans = new ConcurrentHashMap<>();
+    private final AtomicLong invalidationEpoch = new AtomicLong(0);
 
-    private Session session;
     private FileIdentity currentIdentity;
 
     @Override
     public Page readPage(Path file, int pageIndex, int pageSize) throws IOException {
-        Objects.requireNonNull(file, "file");
-        if (pageIndex < 0) throw new IllegalArgumentException("pageIndex must be >= 0");
-        if (pageSize <= 0) throw new IllegalArgumentException("pageSize must be > 0");
-
-        FileIdentity id = FileIdentity.of(file);
-        PageKey key = new PageKey(id, pageIndex, pageSize);
-
-        synchronized (lock) {
-            if (!id.equals(currentIdentity)) {
-                pageCache.clear();
-                closeSessionUnsafe();
-                currentIdentity = id;
-            }
-
-            Page cached = pageCache.get(key);
-            if (cached != null) {
-                return cached;
-            }
-
-            ensureSession(id, pageSize);
-
-            if (session.nextPageIndex == pageIndex) {
-                Page page = readNextPageFromSession(pageIndex, pageSize);
-                pageCache.put(key, page);
-                return page;
-            }
-
-            repositionSessionToPage(id, pageIndex, pageSize);
-            Page page = readNextPageFromSession(pageIndex, pageSize);
-            pageCache.put(key, page);
-            return page;
-        }
+        return streamPage(file, pageIndex, pageSize, null, null, null);
     }
 
     @Override
@@ -118,26 +90,23 @@ public class AvroFileServiceImpl implements AvroFileService {
         FileIdentity id = FileIdentity.of(file);
         PageKey key = new PageKey(id, pageIndex, pageSize);
 
-        Page cached;
+        CachedPage cached;
         synchronized (lock) {
+            if (!id.equals(currentIdentity)) {
+                pageCache.clear();
+                currentIdentity = id;
+            }
             cached = pageCache.get(key);
         }
         if (cached != null) {
             if (cancelled.getAsBoolean()) {
                 throw new InterruptedIOException("Page load cancelled");
             }
-            schemaConsumer.accept(cached.schema());
-            if (!cached.records().isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>(cached.records().size());
-                for (GenericRecord rec : cached.records()) {
-                    if (cancelled.getAsBoolean()) {
-                        throw new InterruptedIOException("Page load cancelled");
-                    }
-                    rows.add(normalizeRecord(rec, cached.schema()));
-                }
-                batchConsumer.accept(List.copyOf(rows));
+            schemaConsumer.accept(cached.page().schema());
+            if (!cached.normalizedRows().isEmpty()) {
+                batchConsumer.accept(cached.normalizedRows());
             }
-            return cached;
+            return cached.page();
         }
 
         BlockIndex index = getCachedBlockIndex(id);
@@ -158,16 +127,18 @@ public class AvroFileServiceImpl implements AvroFileService {
                     int blockIdx = index.blockContaining(startRecord);
                     reader.seek(index.blockOffsets()[blockIdx]);
                     long toSkip = startRecord - index.firstRecordIndex()[blockIdx];
-                    skipRecords(reader, toSkip, cancelled);
+                    skipRecords(reader, toSkip, cancelled, null);
                 } else {
-                    skipRecords(reader, startRecord, cancelled);
+                    skipRecords(reader, startRecord, cancelled, null);
                 }
             }
 
             List<GenericRecord> rawRecords = new ArrayList<>(Math.min(pageSize, 512));
+            List<Map<String, Object>> normalizedRows = new ArrayList<>(Math.min(pageSize, 512));
             List<Map<String, Object>> batch = new ArrayList<>(FIRST_BATCH_SIZE);
             boolean firstBatchSent = false;
             long lastFlushNanos = System.nanoTime();
+            long approxPageBytes = 0;
 
             while (rawRecords.size() < pageSize && reader.hasNext()) {
                 if (Thread.currentThread().isInterrupted() || cancelled.getAsBoolean()) {
@@ -175,7 +146,10 @@ public class AvroFileServiceImpl implements AvroFileService {
                 }
                 GenericRecord rec = reader.next();
                 rawRecords.add(rec);
-                batch.add(normalizeRecord(rec, schema));
+                approxPageBytes += estimateRecordBytes(rec);
+                Map<String, Object> normalized = normalizeRecord(rec, schema);
+                normalizedRows.add(normalized);
+                batch.add(normalized);
 
                 long now = System.nanoTime();
                 int thresholdCount = firstBatchSent ? NEXT_BATCH_SIZE : FIRST_BATCH_SIZE;
@@ -200,10 +174,12 @@ public class AvroFileServiceImpl implements AvroFileService {
             boolean hasNext = reader.hasNext();
             Page page = new Page(schema, List.copyOf(rawRecords), hasNext);
 
-            synchronized (lock) {
-                if (currentIdentity == null || id.equals(currentIdentity)) {
-                    currentIdentity = id;
-                    pageCache.put(key, page);
+            if (approxPageBytes <= MAX_CACHED_PAGE_BYTES) {
+                CachedPage cachedEntry = new CachedPage(page, List.copyOf(normalizedRows));
+                synchronized (lock) {
+                    if (id.equals(currentIdentity)) {
+                        pageCache.put(key, cachedEntry);
+                    }
                 }
             }
             return page;
@@ -251,20 +227,20 @@ public class AvroFileServiceImpl implements AvroFileService {
 
         BlockIndex cached = getCachedBlockIndex(id);
         if (cached != null) {
-            knownCountsByPath.put(id.path(), cached.totalRecords());
             return cached.totalRecords();
         }
 
+        long epoch = invalidationEpoch.get();
         CompletableFuture<BlockIndex> ownFuture = new CompletableFuture<>();
         CompletableFuture<BlockIndex> existing = inFlightScans.putIfAbsent(id, ownFuture);
         if (existing != null) {
             try {
-                BlockIndex idx = existing.get();
-                knownCountsByPath.put(id.path(), idx.totalRecords());
-                return idx.totalRecords();
+                return existing.get().totalRecords();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new InterruptedIOException("Block scanning interrupted");
+            } catch (CancellationException e) {
+                throw new InterruptedIOException("Block scanning invalidated");
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof IOException ioEx) throw ioEx;
@@ -276,9 +252,10 @@ public class AvroFileServiceImpl implements AvroFileService {
         try {
             BlockIndex index = AvroBlockScanner.scan(id.path());
             synchronized (blockCacheLock) {
-                blockIndexCache.put(id, index);
+                if (!ownFuture.isCancelled() && invalidationEpoch.get() == epoch) {
+                    blockIndexCache.put(id, index);
+                }
             }
-            knownCountsByPath.put(id.path(), index.totalRecords());
             ownFuture.complete(index);
             return index.totalRecords();
         } catch (Throwable t) {
@@ -294,27 +271,34 @@ public class AvroFileServiceImpl implements AvroFileService {
         if (file == null) {
             return OptionalLong.empty();
         }
-        Long known = knownCountsByPath.get(file.toAbsolutePath().normalize());
-        return known != null ? OptionalLong.of(known) : OptionalLong.empty();
+        try {
+            FileIdentity id = FileIdentity.of(file);
+            BlockIndex cached = getCachedBlockIndex(id);
+            return cached != null ? OptionalLong.of(cached.totalRecords()) : OptionalLong.empty();
+        } catch (IOException e) {
+            return OptionalLong.empty();
+        }
     }
 
     @Override
     public void invalidate() {
         synchronized (lock) {
             pageCache.clear();
-            closeSessionUnsafe();
             currentIdentity = null;
         }
         synchronized (blockCacheLock) {
+            invalidationEpoch.incrementAndGet();
             blockIndexCache.clear();
         }
-        knownCountsByPath.clear();
+        for (CompletableFuture<BlockIndex> future : inFlightScans.values()) {
+            future.cancel(true);
+        }
         inFlightScans.clear();
     }
 
     @Override
     public SearchResult search(Path file, List<FilterGroup> groups, int maxResults, SearchControl control) throws Exception {
-        return streamSearch(file, groups, maxResults, null, null, control);
+        return streamSearch(file, groups, 0L, maxResults, null, null, control);
     }
 
     @Override
@@ -324,7 +308,19 @@ public class AvroFileServiceImpl implements AvroFileService {
                                      Consumer<Schema> onSchema,
                                      Consumer<List<Map<String, Object>>> onBatch,
                                      SearchControl control) throws Exception {
+        return streamSearch(file, groups, 0L, maxResults, onSchema, onBatch, control);
+    }
+
+    @Override
+    public SearchResult streamSearch(Path file,
+                                     List<FilterGroup> groups,
+                                     long startRecord,
+                                     int maxResults,
+                                     Consumer<Schema> onSchema,
+                                     Consumer<List<Map<String, Object>>> onBatch,
+                                     SearchControl control) throws Exception {
         if (file == null) throw new IllegalArgumentException("file is null");
+        if (startRecord < 0) throw new IllegalArgumentException("startRecord must be >= 0");
         if (maxResults <= 0) throw new IllegalArgumentException("maxResults must be > 0");
         SearchControl ctrl = control != null ? control : SearchControl.noop();
         Consumer<Schema> schemaConsumer = onSchema != null ? onSchema : _ -> {};
@@ -337,12 +333,15 @@ public class AvroFileServiceImpl implements AvroFileService {
         boolean firstBatchSent = false;
         long lastFlushNanos = System.nanoTime();
 
-        long scanned = 0;
+        long scanned = 0L;
         StopReason stopReason = StopReason.COMPLETED;
 
         long fileSize = 0;
+        BlockIndex index = null;
         try {
-            fileSize = Files.size(file);
+            FileIdentity id = FileIdentity.of(file);
+            fileSize = id.size();
+            index = getCachedBlockIndex(id);
         } catch (Exception ignored) {
         }
 
@@ -350,11 +349,32 @@ public class AvroFileServiceImpl implements AvroFileService {
             Schema schema = reader.getSchema();
             schemaConsumer.accept(schema);
 
+            if (startRecord > 0) {
+                if (index != null && index.totalRecords() >= 0 && startRecord >= index.totalRecords()) {
+                    ctrl.reportProgress(new SearchProgress(index.totalRecords(), 0, 1.0));
+                    return new SearchResult(schema, List.of(), StopReason.COMPLETED, index.totalRecords(), 1.0);
+                }
+                if (index != null && index.totalRecords() > 0 && startRecord < index.totalRecords()) {
+                    int blockIdx = index.blockContaining(startRecord);
+                    reader.seek(index.blockOffsets()[blockIdx]);
+                    long baseOffset = index.firstRecordIndex()[blockIdx];
+                    long toSkip = startRecord - baseOffset;
+                    long skipped = skipRecords(reader, toSkip, null, ctrl::isStopRequested);
+                    scanned = baseOffset + skipped;
+                } else {
+                    long skipped = skipRecords(reader, startRecord, null, ctrl::isStopRequested);
+                    scanned = skipped;
+                }
+                if (ctrl.isStopRequested() && reader.hasNext()) {
+                    stopReason = StopReason.USER_STOPPED;
+                }
+            }
+
             GenericRecord rec = null;
-            long lastReported = 0;
+            long lastReported = scanned;
             double fraction = 0.0;
 
-            while (reader.hasNext()) {
+            while (stopReason == StopReason.COMPLETED && reader.hasNext()) {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedIOException("Search cancelled by user");
                 }
@@ -382,7 +402,7 @@ public class AvroFileServiceImpl implements AvroFileService {
                     }
 
                     if (out.size() >= maxResults) {
-                        stopReason = StopReason.MAX_RESULTS;
+                        stopReason = reader.hasNext() ? StopReason.MAX_RESULTS : StopReason.COMPLETED;
                         break;
                     }
                 }
@@ -488,88 +508,61 @@ public class AvroFileServiceImpl implements AvroFileService {
         }
     }
 
-    private static void skipRecords(DataFileReader<GenericRecord> reader, long count, BooleanSupplier cancelSignal) throws IOException {
+    private static long skipRecords(DataFileReader<GenericRecord> reader,
+                                    long count,
+                                    BooleanSupplier cancelSignal,
+                                    BooleanSupplier stopSignal) throws IOException {
         GenericRecord reuse = null;
-        for (long i = 0; i < count && reader.hasNext(); i++) {
-            if ((i & 15) == 0 && (Thread.currentThread().isInterrupted() || cancelSignal.getAsBoolean())) {
-                throw new InterruptedIOException("Page load cancelled");
+        long skipped = 0;
+        while (skipped < count && reader.hasNext()) {
+            if ((skipped & 15) == 0) {
+                if (Thread.currentThread().isInterrupted()
+                        || (cancelSignal != null && cancelSignal.getAsBoolean())) {
+                    throw new InterruptedIOException("Operation cancelled");
+                }
+                if (stopSignal != null && stopSignal.getAsBoolean()) {
+                    break;
+                }
             }
             reuse = reader.next(reuse);
+            skipped++;
         }
+        return skipped;
+    }
+
+    private static long estimateRecordBytes(Object value) {
+        if (value == null) return 0;
+        if (value instanceof byte[] b) return b.length;
+        if (value instanceof ByteBuffer bb) return bb.remaining();
+        if (value instanceof GenericData.Fixed f) return f.bytes().length;
+        if (value instanceof CharSequence cs) return cs.length() * 2L;
+        if (value instanceof GenericRecord rec) {
+            long total = 64;
+            for (Schema.Field f : rec.getSchema().getFields()) {
+                total += estimateRecordBytes(rec.get(f.pos()));
+            }
+            return total;
+        }
+        if (value instanceof Map<?, ?> map) {
+            long total = 48;
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                total += estimateRecordBytes(e.getKey()) + estimateRecordBytes(e.getValue());
+            }
+            return total;
+        }
+        if (value instanceof Collection<?> coll) {
+            long total = 32;
+            for (Object item : coll) {
+                total += estimateRecordBytes(item);
+            }
+            return total;
+        }
+        return 16;
     }
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> normalizeRecord(GenericRecord rec, Schema schema) {
         return (Map<String, Object>) AvroNormalizer.normalize(rec, schema);
-    }
-
-    private void ensureSession(FileIdentity id, int pageSize) throws IOException {
-        if (session == null) {
-            session = Session.open(id, pageSize);
-            return;
-        }
-        if (!session.isCompatible(id, pageSize)) {
-            closeSessionUnsafe();
-            session = Session.open(id, pageSize);
-        }
-    }
-
-    private void repositionSessionToPage(FileIdentity id, int targetPageIndex, int pageSize) throws IOException {
-        closeSessionUnsafe();
-        session = Session.open(id, pageSize);
-
-        long startRecord = (long) targetPageIndex * pageSize;
-        try {
-            BlockIndex index = getCachedBlockIndex(id);
-            if (index != null && index.totalRecords() > 0 && startRecord < index.totalRecords()) {
-                int blockIdx = index.blockContaining(startRecord);
-                long blockOffset = index.blockOffsets()[blockIdx];
-                long blockStartRecord = index.firstRecordIndex()[blockIdx];
-
-                session.reader.seek(blockOffset);
-                long toSkip = startRecord - blockStartRecord;
-                GenericRecord reuse = null;
-                for (long i = 0; i < toSkip && session.reader.hasNext(); i++) {
-                    reuse = session.reader.next(reuse);
-                }
-            } else {
-                long skipped = 0;
-                GenericRecord reuse = null;
-                while (skipped < startRecord && session.reader.hasNext()) {
-                    reuse = session.reader.next(reuse);
-                    skipped++;
-                }
-            }
-            session.nextPageIndex = targetPageIndex;
-        } catch (Exception e) {
-            closeSessionUnsafe();
-            throw e;
-        }
-    }
-
-    private Page readNextPageFromSession(int pageIndex, int pageSize) {
-        List<GenericRecord> out = new ArrayList<>(pageSize);
-        int read = 0;
-        while (read < pageSize && session.reader.hasNext()) {
-            out.add(session.reader.next());
-            read++;
-        }
-        boolean hasNext = session.reader.hasNext();
-
-        session.nextPageIndex = pageIndex + 1;
-        session.hasNext = hasNext;
-
-        return new Page(session.schema, out, hasNext);
-    }
-
-    private void closeSessionUnsafe() {
-        if (session != null) {
-            try {
-                session.reader.close();
-            } catch (Exception ignored) {
-            }
-            session = null;
-        }
     }
 
     private DataFileReader<GenericRecord> open(Path file) throws IOException {
@@ -614,43 +607,7 @@ public class AvroFileServiceImpl implements AvroFileService {
 
     private record PageKey(FileIdentity identity, int pageIndex, int pageSize) {}
 
-    private static final class Session {
-        final FileIdentity identity;
-        final int pageSize;
-        final DataFileReader<GenericRecord> reader;
-        final Schema schema;
-
-        int nextPageIndex;
-        boolean hasNext;
-
-        private Session(FileIdentity identity,
-                        int pageSize,
-                        DataFileReader<GenericRecord> reader,
-                        Schema schema) {
-            this.identity = identity;
-            this.pageSize = pageSize;
-            this.reader = reader;
-            this.schema = schema;
-            this.nextPageIndex = 0;
-            this.hasNext = true;
-        }
-
-        static Session open(FileIdentity id, int pageSize) throws IOException {
-            SeekableFileInput input = new SeekableFileInput(id.path().toFile());
-            DataFileReader<GenericRecord> r;
-            try {
-                r = new DataFileReader<>(input, new GenericDatumReader<>());
-            } catch (IOException e) {
-                input.close();
-                throw e;
-            }
-            return new Session(id, pageSize, r, r.getSchema());
-        }
-
-        boolean isCompatible(FileIdentity id, int pageSize) {
-            return this.identity.equals(id) && this.pageSize == pageSize;
-        }
-    }
+    private record CachedPage(Page page, List<Map<String, Object>> normalizedRows) {}
 
     private static final class LruCache<K, V> extends LinkedHashMap<K, V> {
         private final int maxSize;
